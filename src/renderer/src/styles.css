@@ -1515,9 +1515,18 @@ mark:not([data-tint]) {
   font-size: 11px;
 }
 
-/* The same strip, for the row of columns the caret is in. */
+/*
+ * The same strip, for the row of columns the caret is in - floating over the
+ * row's top-right corner rather than standing in the flow, where it moved the
+ * whole note every time the caret went in or out of a row. Positioned from the
+ * row by the editor, against `.document`'s own positioned ancestor - the one
+ * the record and summary panels inside it are placed against too.
+ */
 .columns-toolbar {
+  position: absolute;
+  margin: 0;
   align-items: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
 }
 
 .columns-label {

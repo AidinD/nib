@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { NibIndex, NoteMeta } from '@shared/types'
 import { CanvasEditor } from './CanvasEditor'
 import { ConfirmModal } from './ConfirmModal'
@@ -40,6 +40,7 @@ import {
   isBlankLine,
   isSolidBlock,
   nothingBeyond,
+  listCommand,
   tidyColumnCells,
   unwrapColumns,
   COLS_MAX,
@@ -215,6 +216,54 @@ export function Editor({
    * one, so the controls for a row are only ever up while you are in it.
    */
   const [columnRow, setColumnRow] = useState<HTMLElement | null>(null)
+  /*
+   * Where the row's strip floats, measured from the row itself.
+   *
+   * An overlay at the row's top-right corner, never a block in the flow: in the
+   * flow it pushed the whole note down when the caret entered a row and pulled
+   * it back up when the caret left, so the text jumped under the person writing
+   * it. Re-measured when anything could have moved the row - a scroll, a resize,
+   * the body growing as it is typed into.
+   */
+  const documentRef = useRef<HTMLDivElement | null>(null)
+  const [stripAt, setStripAt] = useState<{ top: number; right: number } | null>(null)
+  const placeStrip = useCallback(() => {
+    const page = documentRef.current
+    if (columnRow === null || page === null || !columnRow.isConnected) {
+      setStripAt(null)
+      return
+    }
+    // The strip is a child of `.document`, which is not positioned, so it is
+    // placed against the same ancestor `.document` itself is.
+    const outer = (page.offsetParent ?? page).getBoundingClientRect()
+    const row = columnRow.getBoundingClientRect()
+    const next = {
+      top: Math.round(Math.max(0, row.top - outer.top - STRIP_RISE)),
+      right: Math.round(Math.max(0, outer.right - row.right))
+    }
+    setStripAt((current) =>
+      current !== null && current.top === next.top && current.right === next.right ? current : next
+    )
+  }, [columnRow])
+  useLayoutEffect(() => {
+    placeStrip()
+    if (columnRow === null) {
+      return
+    }
+    const again = (): void => placeStrip()
+    window.addEventListener('scroll', again, true)
+    window.addEventListener('resize', again)
+    const watcher = new ResizeObserver(again)
+    if (bodyRef.current !== null) {
+      watcher.observe(bodyRef.current)
+    }
+    watcher.observe(columnRow)
+    return () => {
+      window.removeEventListener('scroll', again, true)
+      window.removeEventListener('resize', again)
+      watcher.disconnect()
+    }
+  }, [columnRow, placeStrip])
   /*
    * Which formatting the caret is standing in, as toolbar button ids.
    *
@@ -1010,7 +1059,7 @@ export function Editor({
           // invalid and comes back from disk as an empty line on each side of
           // the list. The typed `- ` already put that right; the button now
           // does too.
-          keepingCaret(root, () => document.execCommand(command, false, value))
+          keepingCaret(root, () => listCommand(root, command))
         } else {
           document.execCommand(command, false, value)
         }
@@ -1046,7 +1095,7 @@ export function Editor({
         }
       } else {
         if (items.length === 0) {
-          keepingCaret(root, () => document.execCommand('insertUnorderedList'))
+          keepingCaret(root, () => listCommand(root, 'insertUnorderedList'))
           const after = window.getSelection()
           items =
             after === null || after.rangeCount === 0
@@ -3779,6 +3828,7 @@ export function Editor({
           is where the note lives, and a save that lands meanwhile must still find
           it. */}
       <div
+        ref={documentRef}
         className={`document${openDrawingId !== null ? ' is-hidden' : ''}`}
         style={{ maxWidth: measure }}
       >
@@ -4023,8 +4073,14 @@ export function Editor({
           is would have to be drawn over a contenteditable and moved every time
           the text reflows.
         */}
-        {columnRow !== null && (
-          <div className="image-toolbar columns-toolbar">
+        {columnRow !== null && stripAt !== null && (
+          <div
+            className="image-toolbar columns-toolbar"
+            style={{ top: stripAt.top, right: stripAt.right }}
+            // Clicking the strip keeps the caret in the row, as the main
+            // toolbar's buttons do.
+            onMouseDown={(event) => event.preventDefault()}
+          >
             <span className="columns-label">Columns</span>
             {[2, 3].map((count) => (
               <button
@@ -4493,6 +4549,9 @@ export function Editor({
  * not - and the answer wanted in both cases is the whole list, or the whole row,
  * rather than the last block in the note.
  */
+/** How far above a row its strip floats: its own height and a small gap. */
+const STRIP_RISE = 34
+
 function topLevel(root: HTMLElement, node: HTMLElement): HTMLElement {
   let current = node
   while (current.parentElement !== null && current.parentElement !== root) {

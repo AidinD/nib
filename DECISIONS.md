@@ -3,6 +3,33 @@
 Newest first.
 Each entry records the decision, what else was considered, and why the choice was made.
 
+## 2026-11-29 - A column is a hard edge for lists, and the row's strip floats
+
+**The reports.** "A bullet on the top line of the right column ends up as the last
+line of the left column - maybe it's linked to the bullets in the left one." And:
+"the column menu makes everything jump."
+
+**Measured.** With the left column ending in a list, `- ` or the Bullets button on
+the first line of the right column joined the new item onto the left column's
+list and deleted the emptied right cell: the row lost a column. Chromium's list
+commands join a neighbouring list chosen by where the caret can go, which crosses
+from one cell into the next. The strip ("Columns 2 3 Back to text") stood in the
+flow above the row, so the note moved down by its height when the caret entered
+a row and back up when it left.
+
+**Decided.**
+
+- Every list command the editor issues goes through `listCommand`, which gives
+  each cell an empty line at both ends for the length of the command and takes
+  them away after. An empty line is not a list, so there is nothing across the
+  edge to join - on the left, on the right, or below the row. Fencing rather than
+  building lists by hand keeps Chromium's own handling of multi-line selections
+  and its undo entry.
+- The strip is an overlay on the row's top-right corner, measured from the row
+  and re-measured on scroll, resize and edits. It takes no space, so nothing
+  moves. It keeps the caret where it was when clicked. From the keyboard the same
+  things are the Columns toolbar toggle and Backspace at the start of the row.
+
 ## 2026-11-27 - A column always holds lines, and a row is left the way it was entered
 
 **The ask.** Three reports at once: columns were hard to get rid of; lines

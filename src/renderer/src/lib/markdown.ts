@@ -20,7 +20,7 @@
  * the key when it did.
  */
 
-import { keepingCaret, normaliseLists } from './notes'
+import { keepingCaret, listCommand, normaliseLists } from './notes'
 import { taskPrefixState } from './tasks'
 
 /** Where the caret is, when it is a plain collapsed caret in a text node. */
@@ -74,12 +74,12 @@ function textBefore(block: HTMLElement, node: Node): string {
   return text
 }
 
-const BLOCK_SHORTCUTS: Array<{ prefix: RegExp; run: () => void }> = [
+const BLOCK_SHORTCUTS: Array<{ prefix: RegExp; run: (root: HTMLElement) => void }> = [
   { prefix: /^###$/, run: () => document.execCommand('formatBlock', false, 'h3') },
   { prefix: /^##$/, run: () => document.execCommand('formatBlock', false, 'h2') },
   { prefix: /^#$/, run: () => document.execCommand('formatBlock', false, 'h1') },
-  { prefix: /^[-*+]$/, run: () => document.execCommand('insertUnorderedList') },
-  { prefix: /^\d{1,3}[.)]$/, run: () => document.execCommand('insertOrderedList') },
+  { prefix: /^[-*+]$/, run: (root) => listCommand(root, 'insertUnorderedList') },
+  { prefix: /^\d{1,3}[.)]$/, run: (root) => listCommand(root, 'insertOrderedList') },
   { prefix: /^>$/, run: () => document.execCommand('formatBlock', false, 'blockquote') }
 ]
 
@@ -123,7 +123,7 @@ export function applyBlockShortcut(root: HTMLElement, blockOfCaret: HTMLElement 
     selectRange(caret, caret.offset - before.length, caret.offset)
     document.execCommand('delete')
     if (item === null) {
-      keepingCaret(root, () => document.execCommand('insertUnorderedList'))
+      keepingCaret(root, () => listCommand(root, 'insertUnorderedList'))
       const anchor = window.getSelection()?.anchorNode ?? null
       const from = anchor instanceof HTMLElement ? anchor : (anchor?.parentElement ?? null)
       item = from?.closest<HTMLElement>('li') ?? null
@@ -146,7 +146,7 @@ export function applyBlockShortcut(root: HTMLElement, blockOfCaret: HTMLElement 
   // Take the prefix out first, so the block is left holding only real text.
   selectRange(caret, caret.offset - before.length, caret.offset)
   document.execCommand('delete')
-  shortcut.run()
+  shortcut.run(root)
   // A list built on an empty paragraph ends up inside it; put it where it goes
   // before anything reads the note back.
   normaliseLists(root)

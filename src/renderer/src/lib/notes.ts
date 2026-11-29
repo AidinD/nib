@@ -803,6 +803,51 @@ export function applyColumnBlocks(root: HTMLElement): void {
   tidyColumnCells(root)
 }
 
+/**
+ * Run one of Chromium's list commands with every column fenced off.
+ *
+ * `insertUnorderedList` and `insertOrderedList` join the new list to a list that
+ * sits right before or after it - and Chromium decides "right before" by where
+ * the caret can go, not by the document's structure. A bullet made on the first
+ * line of the right-hand column, with the left-hand column ending in a list, was
+ * joined onto the end of THAT list, and the emptied right-hand cell was deleted
+ * with it: the row lost a column and the line jumped to the other side. Reported
+ * from use, and measured in the running app for the typed `- `, the Bullets
+ * button, on an empty line and on one with text.
+ *
+ * So for the length of the command each cell starts and ends with an empty line
+ * of its own, which is not a list and so has nothing to join; the fences are
+ * taken away again afterwards. A column is a hard edge for every list command
+ * that goes through here, which is every list command the editor issues.
+ */
+export function listCommand(root: HTMLElement, command: 'insertUnorderedList' | 'insertOrderedList'): void {
+  const fences: HTMLElement[] = []
+  for (const cell of Array.from(root.querySelectorAll<HTMLElement>('[data-col]'))) {
+    for (const end of ['start', 'end'] as const) {
+      const fence = emptyLine()
+      fence.dataset.fence = ''
+      if (end === 'start') {
+        cell.prepend(fence)
+      } else {
+        cell.append(fence)
+      }
+      fences.push(fence)
+    }
+  }
+  try {
+    document.execCommand(command)
+  } finally {
+    for (const fence of root.querySelectorAll<HTMLElement>('[data-fence]')) {
+      // A fence the command wrote into is somebody's line now: keep it, unmarked.
+      if (isBlankLine(fence)) {
+        fence.remove()
+      } else {
+        delete fence.dataset.fence
+      }
+    }
+  }
+}
+
 /** What may sit loose in a line - everything else is a block of its own. */
 const INLINE_TAGS = new Set([
   'A', 'ABBR', 'B', 'BR', 'CODE', 'EM', 'FONT', 'I', 'IMG', 'KBD', 'MARK', 'S', 'SMALL',

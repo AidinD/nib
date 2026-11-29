@@ -14,6 +14,11 @@
  *      loose in the cell, after which "- " stayed a dash and Enter made a new
  *      COLUMN. A column now always holds lines, so bullets work again, in
  *      either column; and the Bullets button no longer leaves `<p><ul>` behind.
+ *   4. A column is a hard edge for lists. With the left column ending in a list,
+ *      a bullet on the right column's FIRST line was joined onto the end of the
+ *      left one's list, and the emptied right column was deleted (2026-11-29).
+ *   5. The row's strip floats over the row: the note does not move when the
+ *      caret goes into a row or out of it.
  */
 
 import { body, check, keys, openNote, setBody } from './editor.mjs'
@@ -116,4 +121,50 @@ export default async (page) => {
   await page.waitFor(`document.querySelector('.doc-body [data-cols]') !== null`, 'the note with loose text, reloaded')
   const loose = await page.eval(`return [...document.querySelectorAll('.doc-body [data-col]')].flatMap(c => [...c.childNodes]).filter(n => n.nodeType === 3 || n.nodeName === 'BR' || n.nodeName === 'SPAN').length`)
   check(loose === 0 && (await cells(page))[1].startsWith('<p>loose'), 'loose text in a column is in a line once loaded', JSON.stringify(await cells(page)))
+
+  // --- 4. A bullet on the right column’s first line, the left ending in a list.
+  const listLeft = row('<ul><li>a</li><li>b</li></ul>', '<p><br></p>')
+  const caretTopRight = (html) =>
+    page.eval(`const root = document.querySelector('.doc-body'); root.innerHTML = ${JSON.stringify(html)}; root.focus(); const p = root.querySelectorAll('[data-col]')[1].firstElementChild; const r = document.createRange(); r.setStart(p.firstChild?.nodeType === 3 ? p.firstChild : p, 0); r.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(r); return true`)
+  await caretTopRight(listLeft)
+  await page.type('- x')
+  check(
+    JSON.stringify(await cells(page)) === JSON.stringify(['<ul><li>a</li><li>b</li></ul>', '<ul><li>x</li></ul>']),
+    'typed "- " on the right column’s first line stays in the right column',
+    await body(page)
+  )
+  await page.enter()
+  await page.type('y')
+  check((await cells(page))[1] === '<ul><li>x</li><li>y</li></ul>', 'and Enter makes its second item there', await body(page))
+  await caretTopRight(row('<ul><li>a</li><li>b</li></ul>', '<p>R</p><p>S</p>'))
+  await button(page, 'Bullets')
+  check(
+    JSON.stringify(await cells(page)) === JSON.stringify(['<ul><li>a</li><li>b</li></ul>', '<ul><li>R</li></ul><p>S</p>']),
+    'the Bullets button on the right column’s first line too',
+    await body(page)
+  )
+  // The other edges: the right column's list does not swallow a bullet made at
+  // the end of the left one, nor a list after the row a bullet on its last line.
+  await setBody(page, row('<p>a</p>', '<ul><li>r</li></ul>'), ['a', 1])
+  await button(page, 'Bullets')
+  check(JSON.stringify(await cells(page)) === JSON.stringify(['<ul><li>a</li></ul>', '<ul><li>r</li></ul>']), 'a bullet at the end of the left column stays there', await body(page))
+  await setBody(page, '<p>Start</p><div data-cols="2"><div data-col=""><p>L</p></div><div data-col=""><p>r</p></div></div><ul><li>after</li></ul>', ['r', 1])
+  await button(page, 'Bullets')
+  check((await cells(page))[1] === '<ul><li>r</li></ul>' && (await body(page)).endsWith('</div><ul><li>after</li></ul>'), 'nor joins the list below the row', await body(page))
+
+  // --- 5. The strip floats: nothing in the note moves when it comes and goes.
+  await setBody(page, '<p>Start</p><p>above</p>' + row('<p>left</p>', '<p>right</p>').replace('<p>Start</p>', ''), ['above', 2])
+  await page.waitFor(`document.querySelector('.columns-toolbar') === null`, 'no strip outside a row')
+  const where = () => page.eval(`const b = document.querySelector('.doc-body'); return { body: b.getBoundingClientRect().top, row: b.querySelector('[data-cols]').getBoundingClientRect().top }`)
+  const before = await where()
+  await page.key(40, 'ArrowDown', 'ArrowDown')
+  await page.waitFor(`document.querySelector('.columns-toolbar') !== null`, 'the strip, with the caret moved into the row by keyboard')
+  const inside = await where()
+  check(inside.body === before.body && inside.row === before.row, `the note does not move when the strip appears (${JSON.stringify(before)} -> ${JSON.stringify(inside)})`)
+  const strip = await page.eval(`const s = document.querySelector('.columns-toolbar').getBoundingClientRect(), r = document.querySelector('.doc-body [data-cols]').getBoundingClientRect(); return { bottom: s.bottom, rowTop: r.top, right: s.right, rowRight: r.right, height: s.height }`)
+  check(strip.height > 10 && Math.abs(strip.bottom - strip.rowTop) < 8 && Math.abs(strip.right - strip.rowRight) < 2, `it sits on the row's top-right corner (${JSON.stringify(strip)})`)
+  await page.key(38, 'ArrowUp', 'ArrowUp')
+  await page.waitFor(`document.querySelector('.columns-toolbar') === null`, 'the strip goes when the caret leaves')
+  const after = await where()
+  check(after.body === before.body && after.row === before.row, 'and the note does not move when it goes')
 }
