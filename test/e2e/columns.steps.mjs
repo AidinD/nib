@@ -19,6 +19,9 @@
  *      left one's list, and the emptied right column was deleted (2026-11-29).
  *   5. The row's strip floats over the row: the note does not move when the
  *      caret goes into a row or out of it.
+ *   6. Tab in a list inside a column moves to the next column, Shift+Tab to the
+ *      previous one, and neither nests or un-nests the item; Tab at the last
+ *      column and Shift+Tab at the first do nothing (2026-12-01).
  */
 
 import { body, check, keys, openNote, setBody } from './editor.mjs'
@@ -167,4 +170,56 @@ export default async (page) => {
   await page.waitFor(`document.querySelector('.columns-toolbar') === null`, 'the strip goes when the caret leaves')
   const after = await where()
   check(after.body === before.body && after.row === before.row, 'and the note does not move when it goes')
+
+  // --- 6. Tab in a list in a column goes to the next column.
+  const lists = row('<ul><li>a</li><li>b</li></ul>', '<ul><li>c</li></ul>')
+  await setBody(page, lists, ['b', 1])
+  await page.tab()
+  await page.type('X')
+  check(
+    JSON.stringify(await cells(page)) === JSON.stringify(['<ul><li>a</li><li>b</li></ul>', '<ul><li>cX</li></ul>']),
+    'Tab on a bullet in the left column goes to the end of the right column, nothing nested',
+    await body(page)
+  )
+  await page.tab(true)
+  await page.type('Y')
+  check(
+    JSON.stringify(await cells(page)) === JSON.stringify(['<ul><li>a</li><li>bY</li></ul>', '<ul><li>cX</li></ul>']),
+    'Shift+Tab on a bullet in the right column goes back to the end of the left, nothing taken out of its list',
+    await body(page)
+  )
+  await setBody(page, lists, ['c', 1])
+  await page.tab()
+  await page.type('Z')
+  check((await cells(page))[1] === '<ul><li>cZ</li></ul>', 'Tab in the last column stays where it is', await body(page))
+  await setBody(page, lists, ['a', 1])
+  await page.tab(true)
+  await page.type('W')
+  check((await cells(page))[0] === '<ul><li>aW</li><li>b</li></ul>', 'Shift+Tab in the first column stays where it is, the bullet kept', await body(page))
+  await setBody(page, row('<p>left</p>', '<ul><li>c</li></ul>'), ['left', 4])
+  await page.tab()
+  await page.type('V')
+  check((await cells(page))[1] === '<ul><li>cV</li></ul>', 'Tab from a plain line lands at the end of a list in the next column', await body(page))
+  // Outside a row, Tab in a list still nests.
+  await setBody(page, '<p>Start</p><ul><li>one</li><li>two</li></ul>', ['two', 3])
+  await page.tab()
+  check((await body(page)).includes('<li>one<ul><li>two</li></ul></li>'), 'outside a row, Tab still indents a bullet', await body(page))
+
+  // Tab, Tab with nothing typed between: the first lands at the end of a list,
+  // and the second must still know which column it is in.
+  await setBody(page, '<p>Start</p><div data-cols="3"><div data-col=""><p>one</p></div><div data-col=""><ul><li>two</li></ul></div><div data-col=""><p>three</p></div></div><p>End</p>', ['one', 3])
+  await page.tab()
+  console.log(`  anchor after the first Tab: ${await page.eval(`return getSelection().anchorNode.nodeName`)}`)
+  await page.tab()
+  await page.type('X')
+  check((await cells(page))[2] === '<p>threeX</p>', 'Tab, Tab through a column ending in a list reaches the third column', await body(page))
+  await page.tab(true)
+  await page.tab(true)
+  await page.type('Y')
+  check((await cells(page))[0] === '<p>oneY</p>', 'and Shift+Tab, Shift+Tab back to the first', await body(page))
+  // A column ending in a divider: Tab lands on a line that can be typed in.
+  await setBody(page, row('<p>left</p>', '<p>r</p><hr>'), ['left', 4])
+  await page.tab()
+  await page.type('Q')
+  check(/<hr><p>Q<\/p>$/.test((await cells(page))[1]), 'Tab into a column ending in a divider lands on a line after it', JSON.stringify(await cells(page)))
 }

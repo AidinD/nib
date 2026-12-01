@@ -376,9 +376,6 @@ Every requirement on the original list is now built. What is left is smaller:
    Inbox note open could overwrite a recording landing there; there is no
    single-instance lock; the hotkey's registration is read once at start; a
    quick start clears the main window's search and folder scope.
-10. **Tab in a list inside a column indents** rather than moving to the next
-    column. Left as is on purpose (DECISIONS 2026-11-27); a decision for the
-    owner if it keeps catching him.
 
 Everything else in the first version's scope is done: the three panes, the
 sidebar, the editor, persistence, inline images, sticky windows, drag and drop,

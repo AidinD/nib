@@ -3275,32 +3275,43 @@ export function Editor({
         }
         const block = blockAtSelection(root)
         const item = block?.closest('li') ?? null
-        if (item === null) {
-          /*
-           * Tab moves to the next column, Shift+Tab back to the previous one.
-           *
-           * The key is swallowed everywhere else outside a list because a tab has
-           * no meaning in prose. Inside a row it has one: three columns are three
-           * places to type, and reaching the second one with the mouse every time
-           * is what makes a row of columns tiresome to fill in.
-           *
-           * A list inside a column still nests, above - that is the older meaning
-           * and the more specific one.
-           *
-           * The caret lands at the END of the column it arrives in, so tabbing
-           * across carries on writing where each column left off instead of
-           * pushing text in front of what is already there.
-           */
-          const cell = block?.closest<HTMLElement>('[data-col]') ?? null
-          const row = cell?.closest<HTMLElement>('[data-cols]') ?? null
-          if (cell !== null && row !== null) {
-            const cells = columnCells(row)
-            const next = cells[cells.indexOf(cell) + (event.shiftKey ? -1 : 1)]
-            if (next !== undefined) {
-              caretIntoCell(next)
-              setColumnRow(row)
+        /*
+         * Inside a row, Tab moves to the next column and Shift+Tab back to the
+         * previous one - in a list too.
+         *
+         * Three columns are three places to type, and reaching the second one
+         * with the mouse every time is what makes a row tiresome to fill in. A
+         * list used to keep Tab's older meaning here and nest instead, which
+         * left a column that ends in bullets with no key to the next column at
+         * all; the owner decided on 2026-12-01 that the column wins. So a list
+         * item in a column is not indented with Tab - see DECISIONS.
+         *
+         * At the last column Tab does nothing, and Shift+Tab at the first: the
+         * row is not a loop, and the key never leaves it.
+         *
+         * The caret lands at the END of the column it arrives in, so tabbing
+         * across carries on writing where each column left off instead of
+         * pushing text in front of what is already there.
+         */
+        const cell = block?.closest<HTMLElement>('[data-col]') ?? null
+        const row = cell?.closest<HTMLElement>('[data-cols]') ?? null
+        if (cell !== null && row !== null) {
+          const cells = columnCells(row)
+          const next = cells[cells.indexOf(cell) + (event.shiftKey ? -1 : 1)]
+          if (next !== undefined) {
+            const added = caretIntoCell(next)
+            setColumnRow(row)
+            // A slash menu that matched nothing let the key through; it belongs
+            // to the line just left, not to the one arrived at.
+            setSlash(null)
+            if (added) {
+              onBodyInput()
             }
           }
+          return
+        }
+        if (item === null) {
+          // Outside a row and outside a list a tab has no meaning in prose.
           return
         }
         // Tab stays the browser's `indent`, with the caret held where it was -
@@ -3538,7 +3549,9 @@ export function Editor({
               }
               onBodyInput()
             } else if (back) {
-              caretIntoCell(cells[index - 1])
+              if (caretIntoCell(cells[index - 1])) {
+                onBodyInput()
+              }
             } else if (index < cells.length - 1) {
               const next = cells[index + 1]
               caretInto(next.firstElementChild ?? next, 'start')
@@ -4614,8 +4627,33 @@ function blocksInRange(root: HTMLElement, range: Range): HTMLElement[] | null {
  * whose only child is a `br` puts the caret after the break, which draws it a
  * line below the text it is supposed to be on.
  */
-function caretIntoCell(cell: HTMLElement): void {
-  caretInto(cell.lastElementChild ?? cell)
+function caretIntoCell(cell: HTMLElement): boolean {
+  /*
+   * INTO the last line, not just to the end of the last block.
+   *
+   * The end of a list is a position on the `ul` itself, between items, and the
+   * selection reports the `ul` as where it is: no line holds the caret, so the
+   * next Tab could not tell which column it was in and did nothing - measured,
+   * Tab Tab across a column ending in bullets stopped in that column. The last
+   * line in document order is the deepest last item, which is where typing goes.
+   *
+   * A column that ends in something that is not a line - a divider, a drawing,
+   * a recording - gets an empty line after it to land on, the same way a row at
+   * the end of a note has one below it.
+   */
+  const last = cell.lastElementChild
+  if (last === null || isSolidBlock(last)) {
+    const line = document.createElement('p')
+    line.appendChild(document.createElement('br'))
+    cell.appendChild(line)
+    caretInto(line)
+    return true
+  }
+  const lines = Array.from(cell.querySelectorAll<HTMLElement>('p, h1, h2, h3, h4, li, blockquote')).filter(
+    (line) => line.closest('[data-canvas], [data-recording]') === null
+  )
+  caretInto(lines[lines.length - 1] ?? last)
+  return false
 }
 
 /**

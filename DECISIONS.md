@@ -3,6 +3,36 @@
 Newest first.
 Each entry records the decision, what else was considered, and why the choice was made.
 
+## 2026-12-01 - Tab in a column moves to the next column, in a list too
+
+**The decision.** The owner's: "Tab ska hoppa till nästa kolumn" - Tab should move
+to the next column. Until now a list inside a column kept Tab's older meaning and
+nested the item, so a column ending in bullets had no key to the next column at all,
+and Tab there produced a nested bullet instead.
+
+**Decided.**
+
+- Inside a row, Tab moves to the end of the next column and Shift+Tab to the end of
+  the previous one, whatever line the caret is on - a paragraph, a bullet, a
+  checklist item or a nested item. The item itself is never indented or taken out.
+- Tab at the last column and Shift+Tab at the first do nothing. The row is not a
+  loop, and the key never leaves it, which is how Tab in a row already behaved.
+- Outside a row nothing changed: Tab nests a bullet, Shift+Tab takes it out.
+
+**What that costs.** Tab was the only way to indent a list item, and Shift+Tab the
+only general way out. Inside a column there is now no way to nest a bullet, and only
+a FIRST item of a sub-list can be taken out (Backspace at its start); a later nested
+item cannot - Backspace there joins it to the item above. A nested list can still be
+written outside the row and made into one - select it and press Columns - which keeps
+its nesting, but only as the first column of a new row. If indenting inside a column
+turns out to be missed, the next step is a second key for it, not giving Tab back.
+
+**Found in review and fixed with it.** Landing at the end of a column that ended in a
+list put the caret on the `ul` itself, between items, and the next Tab could not tell
+which column it was in: Tab, Tab stopped there. The caret now goes into the column's
+last line. A column ending in a divider, drawing or recording gets an empty line to
+land on. A slash menu open on the line left behind is closed on the hop.
+
 ## 2026-11-29 - A column is a hard edge for lists, and the row's strip floats
 
 **The reports.** "A bullet on the top line of the right column ends up as the last
