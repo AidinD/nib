@@ -3,6 +3,88 @@
 Newest first.
 Each entry records the decision, what else was considered, and why the choice was made.
 
+## 2026-12-01 - A call is labelled by voice, and the channels only say which voice is the owner
+
+**The problem.** The owner records calls with a desk microphone and desk
+speakers, and has decided that is the setup: no headset. Two faults on a real
+three-person call: everyone on the far side came back as one person, because a
+two-channel recording was labelled only by which channel was louder; and for the
+last part of the call the owner's own lines were all handed to the far side,
+because his channel lost to the speaker channel for that whole stretch. The cause
+of that stretch could not be measured: the audio had been discarded before anyone
+asked. What the labels themselves showed (kept out of this repo) was consistent
+with either the speakers winning or the microphone dropping.
+
+**Decided.**
+
+- A two-channel recording is transcribed as before, then its two channels are
+  mixed - each levelled over ten-second windows, capped at +24 dB, so a channel
+  that drops is still in the mix - and the voices separated with the same models a
+  one-microphone recording uses (`shared/call-voices.ts`, `main/call-levels.ts`).
+- The channels decide one thing: which voice is the owner's. For each voice, the
+  microphone's lead over the speaker channel is measured on the frames where that
+  voice is actually speaking (within 15 dB of its own loudest tenth, so the room
+  noise in its pauses does not count), with both channels floored at -70 dB, and
+  read at the 80th percentile. The voice with the highest lead is the owner if it
+  beats the next by 6 dB, if the next is louder on the speaker channel than on
+  the microphone (otherwise nobody is on the call - a meeting in the room with
+  nothing playing - and "nearest the microphone" would only mean "loudest"), and
+  if each has at least two seconds of sound, so a laugh cannot compete.
+- **Why the 80th percentile and not the median:** the bad stretch on that call was
+  more than half of it. A voice in the room still has moments where it is clearly
+  nearest the microphone, and a voice on the call never has one, since it reaches
+  the microphone only through the room. Checked on a synthetic call with two thirds
+  of the owner's lines in a bad stretch: the owner's lead +53.9 dB, the far voices
+  -20 dB.
+- **The voice, not the channel, decides each line.** The owner's lines print as the
+  microphone side ("Jag"). One far voice prints as the far side's name, as before.
+  Two or more print as Speaker 1, Speaker 2 and are named like a one-microphone
+  recording's voices.
+- **When it cannot tell, the old labels stand.** That covers fewer than two voices,
+  no voice 6 dB clear, nobody on the speaker channel, or the models missing. The
+  console and the level log say why. A one-channel file is not a call and is left
+  alone without a log. A far-side line no voice was placed on prints as `?` when
+  the far side is several people, not under one far-side name.
+- **Every two-channel recording leaves a level log.** It is written when the
+  recording stops, as `<userData>/recording-levels/<recording>.json`: one dB value a
+  second for each channel, plus the share of seconds the microphone was louder.
+  Transcribing rewrites it from the audio as it is then, a trim included, with what
+  the labeller decided. It holds no words, is tens of kilobytes for a long
+  meeting, and stays when the audio is discarded, so the next time a stretch goes
+  wrong it can be measured. It is on this machine only, not in the synced notebook.
+- **The audio is read a slice at a time, never whole.** The mix for the separation
+  goes to `<userData>/call-mix/`, which is emptied before every run and at every
+  start, so a run that dies part-way leaves no copy of the call behind. Measured on
+  a 90-minute file: levels in 0.5 s and the mix in 1.7 s, with the main process
+  never held for more than 19 ms.
+- **The summary is told the mixed case in one sentence.** The user is the microphone
+  side, and the far side is split into named voices.
+
+**Tested.** Unit tests on synthetic levels and voices cover:
+- two far voices;
+- a bad stretch at 40% and at 60% of the owner's lines;
+- the microphone going quiet;
+- the fallback;
+- the cases a review found: a meeting in the room with nothing playing, room
+  noise in the far side's pauses, a one-second extra cluster, and an unplaced
+  far-side line.
+
+`test/e2e/call-voices.steps.mjs` runs the real engines on a TTS call made by
+`scripts/make-call-fixture.mjs` (opt-in, never committed). It passed with the bad
+stretch at a third and at two thirds of the owner's lines.
+
+**Not solved by this.**
+- Words whisper never heard cannot be labelled. A microphone that goes fully
+  silent loses the owner's words, not just their label.
+- If the separation hears the owner as two voices - his direct microphone and his
+  voice coming back through the call sound different enough - the second is
+  printed as a far-side Speaker. The test fixture puts the identical waveform on
+  both channels, so it cannot show this; the next real call can (PLAN, item 10).
+- Names given to Speaker numbers are carried to a new transcript by number, and a
+  different run can number the far voices differently.
+- Existing transcripts are not relabelled until "transcribe again" is clicked on a
+  recording whose audio still exists.
+
 ## 2026-12-01 - Tab in a column moves to the next column, in a list too
 
 **The decision.** The owner's: "Tab ska hoppa till nästa kolumn" - Tab should move

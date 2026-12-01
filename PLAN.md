@@ -371,6 +371,25 @@ Every requirement on the original list is now built. What is left is smaller:
    - **Ctrl+Z after a list command in a column** (`listCommand` adds and removes
      fences around Chromium's command), after "Back to text", and after
      Backspace taking a row apart - the last two have no undo entry at all.
+10. **Check the next real two-channel call against the call labelling (0.24.22).**
+    Before discarding its audio, open
+    `%APPDATA%\nib\recording-levels\<recording>.json`.
+    It is userData, not the notebook, and a session in Claude's container should
+    read it through WMI or check the file id, not trust its own view of AppData.
+    - `mic` and `sys` are one dB value a second. A stretch where `mic` sits well
+      under its usual speaking level while the owner talks is the microphone
+      dropping. A stretch where `sys` rises as he talks is his voice coming back
+      through the speaker channel.
+    - `labelling.leads` should show one voice far ahead (tens of dB) and the rest
+      negative.
+    - **Fixed means:** in the transcript every turn he remembers as his is "Jag",
+      including any stretch the level log shows going wrong; each far-side person
+      is one Speaker number; `labelling.why` is absent.
+    - **Not fixed:** `labelling.why` is present (the owner's voice was not 6 dB
+      clear), two Speaker numbers share one person, or some of his own lines come
+      out as a Speaker number - the separation hearing his direct voice and his
+      voice through the call as two people, which no synthetic test can show.
+      Either way the log is the measurement to bring back.
 9. **Quick record, known gaps** (see DECISIONS 2026-11-27): focus may go to an
    always-on-top sticky window when the prompt hides; a sticky window with the
    Inbox note open could overwrite a recording landing there; there is no

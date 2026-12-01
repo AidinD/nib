@@ -2217,9 +2217,15 @@ export function transcriptHtml(
     .filter((segment) => segment.text.length > 0)
     .map((segment) => {
       if (labelled) {
-        const voice = segment.voice === undefined ? '?' : String(segment.voice)
-        const turn = voice !== previous ? voiced(segment.voice) : ''
-        previous = voice
+        /*
+         * A call labelled by voice has both kinds on its lines: the owner's as
+         * the microphone side, the far side's as voices. A line with no voice
+         * but a channel label prints as that side; with neither, as `?`.
+         */
+        const bySide = segment.voice === undefined && segment.speaker !== undefined && speakers !== undefined
+        const key = segment.voice !== undefined ? `v${segment.voice}` : bySide ? `s${segment.speaker}` : '?'
+        const turn = key !== previous ? (bySide ? named(segment.speaker as string) : voiced(segment.voice)) : ''
+        previous = key
         return `<p><em>${segment.start.replace(/^00:/, '')}</em> ${turn}${escape(segment.text)}</p>`
       }
       const speaker = segment.speaker
@@ -2655,7 +2661,18 @@ export function transcriptSpeakers(
     root.querySelector<HTMLElement>(`[data-speaker="${which}"]`)?.textContent?.trim() ?? ''
   const mine = named('mine')
   const theirs = named('theirs')
-  return mine.length > 0 && theirs.length > 0 ? { mine, theirs } : undefined
+  // A call whose far side was split by voice: the owner is still the microphone
+  // side, and the far side is its voices - `theirs` is empty and the summary is
+  // told the voices' names separately. Asked first, so a stray far-side label in
+  // an older transcript of the same note cannot make it read as a plain call.
+  // See shared/call-voices.ts.
+  if (mine.length > 0 && root.querySelector('[data-speaker^="v"]') !== null) {
+    return { mine, theirs: '' }
+  }
+  if (mine.length > 0 && theirs.length > 0) {
+    return { mine, theirs }
+  }
+  return undefined
 }
 
 /**

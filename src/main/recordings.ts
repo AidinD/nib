@@ -2,6 +2,7 @@ import { createWriteStream, WriteStream } from 'fs'
 import { promises as fs } from 'fs'
 import type { FileHandle } from 'fs/promises'
 import { basename, dirname, join, resolve } from 'path'
+import { writeLevelLog } from './call-levels.ts'
 
 /*
  * Writing a meeting to disk, while it is still happening.
@@ -163,6 +164,13 @@ export async function stopRecording(): Promise<{ path: string; seconds: number; 
     await handle.write(header(recording.bytes, recording.channels), 0, 44, 0)
   } finally {
     await handle.close()
+  }
+
+  // The level log, written as soon as the file is whole, so it exists even if
+  // the audio is discarded before anyone transcribes it. Not awaited: nothing
+  // waiting on Stop should wait on a measurement. See call-levels.ts.
+  if (recording.channels === 2) {
+    void writeLevelLog(recording.path)
   }
 
   return {

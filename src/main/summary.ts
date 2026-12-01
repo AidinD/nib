@@ -553,7 +553,9 @@ export function quotedSpeakers(request: Pick<SummaryRequest, 'speakers' | 'voice
 } {
   const voices = request.voices ?? []
   const labels = [
-    ...(request.speakers === undefined ? [] : [request.speakers.mine, request.speakers.theirs]),
+    ...(request.speakers === undefined
+      ? []
+      : [request.speakers.mine, request.speakers.theirs].filter((label) => label.length > 0)),
     ...voices,
     '?'
   ]
@@ -979,10 +981,19 @@ export function instruction(request: SummaryRequest): string {
           'Most conversations have little or nothing that stands out, and then the list is empty. Do not balance praise with criticism, or the reverse, for its own sake.'
         ].join('\n')
 
+  const named = (request.voices ?? []).filter((name) => name.trim().length > 0)
+  /*
+   * A call with its far side split by voice: the user is still the side nearest
+   * the microphone, and the far side is several voices. Said in one sentence,
+   * so the model is not told both "the other side" and "one microphone".
+   */
+  const call = request.speakers !== undefined && request.speakers.theirs.length === 0 && named.length > 0
   const labels =
     request.speakers === undefined
       ? ''
-      : `The transcript is labelled by speaker: "${request.speakers.mine}" is the user and "${request.speakers.theirs}" is the other side. The labels come from which microphone the sound arrived on rather than from recognising anybody's voice, so they are reliable about WHOSE side spoke - use them to decide whose promise a line is. A turn marked "?" is one the recording could not separate; fall back on the words there.`
+      : call
+        ? `The transcript is a call, labelled by speaker. "${request.speakers.mine}" is the user. The other side of the call is split into voices: ${named.map((name) => `"${name}"`).join(', ')}. Which voice is the user was decided from which microphone it was nearest over the whole call, and the other voices are told apart by how they sound, so a label can be wrong near a change of speaker or where two people talk at once; when a label and the words disagree, trust the words. A label of the form "Speaker N" is a voice nobody has named - refer to it as that and do not guess a name for it. A turn marked "?" is one that could not be placed.`
+        : `The transcript is labelled by speaker: "${request.speakers.mine}" is the user and "${request.speakers.theirs}" is the other side. The labels come from which microphone the sound arrived on rather than from recognising anybody's voice, so they are reliable about WHOSE side spoke - use them to decide whose promise a line is. A turn marked "?" is one the recording could not separate; fall back on the words there.`
 
   /*
    * Voices told apart by how they sound, on a recording made with one
@@ -994,9 +1005,8 @@ export function instruction(request: SummaryRequest): string {
    * was never named. "Jag" is the name the rename panel offers for the user's
    * own voice, so that is the one name that says whose promises are whose.
    */
-  const named = (request.voices ?? []).filter((name) => name.trim().length > 0)
   const voiceLabels =
-    named.length === 0
+    named.length === 0 || call
       ? ''
       : `The transcript was recorded on one microphone in a room and split by voice on this computer. Each turn is labelled with who spoke: ${named.map((name) => `"${name}"`).join(', ')}. The split comes from clustering how the voices sound, not from knowing who anybody is, so it is usually right but can be wrong near a change of speaker or where two people talk at once; when a label and the words disagree, trust the words. A label of the form "Speaker N" is a voice nobody has named - refer to it as that and do not guess a name for it. ${named.some((name) => name.trim().toLowerCase() === 'jag') ? 'The voice labelled "Jag" is the user.' : 'None of the labels says which voice is the user, so decide whose promise a line is from the words.'}`
 

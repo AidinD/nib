@@ -22,6 +22,8 @@ import {
 import { transcribe, whisperStatus } from 'keel/whisper'
 import { labelSegments } from 'keel/diarize'
 import { diarizeFile, voicesStatus } from './diarize'
+import { describeVerdict, logLabelling, mixFolder, readCallLevels, writeLevelledMix } from './call-levels'
+import { labelCall } from '@shared/call-voices'
 import { loadScreenshots, readGlossary, summarise } from './summary'
 import type { SummaryRequest } from './summary'
 import { NoteStorage } from './storage'
@@ -334,6 +336,75 @@ function registerIpc(): void {
     join(app.getPath('userData'), 'whisper')
   ]
 
+  /*
+   * A two-channel call, labelled by voice - see shared/call-voices.ts.
+   *
+   * After the words, like the one-microphone voices, and with every failure
+   * answered by keeping what whisper already labelled: the separation models may
+   * be missing, the file may be one channel (recorded before the recorder kept
+   * two), or no voice may be clearly the owner's. In each case the transcript is
+   * the channel-labelled one it always was, and the console and the level log say
+   * why.
+   */
+  type Transcribed = Awaited<ReturnType<typeof transcribe>>
+  const labelByVoice = async (
+    sender: Electron.WebContents,
+    path: string,
+    seconds: number,
+    result: Transcribed
+  ): Promise<Transcribed & { voices?: { count: number; took: number } }> => {
+    if (!result.segments.some((segment) => segment.speaker !== undefined)) {
+      return result
+    }
+    const levels = await readCallLevels(path).catch(() => null)
+    if (levels === null) {
+      return result
+    }
+    const voicesReady = voicesStatus(whisperRoots())
+    if (!voicesReady.ready) {
+      const why = `voice models not ready: ${voicesReady.why ?? 'unknown'}`
+      console.log(`[nib] call kept channel labels: ${why}`)
+      await logLabelling(path, levels, { voices: 0, mine: null, far: 0, why, leads: [] })
+      return result
+    }
+    if (!sender.isDestroyed()) {
+      sender.send('transcribe:voices')
+    }
+    // Its own folder, emptied first: anything in it is a mix a run that died
+    // part-way left behind. See mixFolder.
+    const folder = mixFolder(path)
+    await fs.rm(folder, { recursive: true, force: true }).catch(() => undefined)
+    const mix = join(folder, `mix-${Date.now()}.wav`)
+    try {
+      const started = Date.now()
+      await writeLevelledMix(path, levels, mix)
+      const found = await diarizeFile(mix, seconds, whisperRoots())
+      const took = Math.round((Date.now() - started) / 1000)
+      if (!found.ok) {
+        console.log(`[nib] call voices not separated after ${took}s: ${found.why}`)
+        await logLabelling(path, levels, { voices: 0, mine: null, far: 0, why: found.why, leads: [] })
+        return result
+      }
+      const placed = labelSegments(result.segments, found.turns)
+      const call = labelCall(placed.segments, levels)
+      console.log(`[nib] call in ${took}s: ${describeVerdict(call.verdict)}`)
+      await logLabelling(path, levels, call.verdict)
+      if (call.segments === null) {
+        return result
+      }
+      return {
+        ...result,
+        segments: call.segments,
+        ...(call.far >= 2 ? { voices: { count: call.far, took } } : {})
+      }
+    } catch (error) {
+      console.error('[nib] call labelling failed, keeping channel labels', error)
+      return result
+    } finally {
+      await fs.rm(mix, { force: true }).catch(() => undefined)
+    }
+  }
+
   ipcMain.handle('transcribe:status', (_event, language: 'sv' | 'en') =>
     whisperStatus(language, { roots: whisperRoots() })
   )
@@ -361,7 +432,7 @@ function registerIpc(): void {
         }
       })
       if (voices !== true) {
-        return result
+        return await labelByVoice(event.sender, path, seconds, result)
       }
 
       /*
@@ -565,6 +636,10 @@ void app.whenReady().then(() => {
       }
     })
     .catch((error) => console.error('[nib] recording sweep failed', error))
+
+  // A call mix left by a run that died part-way is both sides of a call in a
+  // file nothing points at; gone at every start. See call-levels.ts.
+  void fs.rm(join(app.getPath('userData'), 'call-mix'), { recursive: true, force: true }).catch(() => undefined)
 
   // A sweep at startup catches anything orphaned by a crash, or by a note
   // deleted on another machine and synced down while this one was closed.
