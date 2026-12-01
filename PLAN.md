@@ -355,6 +355,30 @@ Every requirement on the original list is now built. What is left is smaller:
    Two notes needed repairing by hand afterwards. Worth remembering that a bug
    which writes into the wrong note costs more than the fix does.
 7. The flag column is enumerated three levels deep, in CSS. A fourth level of nesting shares the third's column. Not worth solving until someone nests four deep.
+8. **Not yet seen for real, from 0.24.18-0.24.20 (2026-11-27 to 11-29).** Each
+   is covered by e2e against a scratch notebook and the packaged build, which is
+   not the same thing:
+   - **A physical Ctrl+Alt+, press.** The e2e reaches the hotkey through a test
+     door (`e2e:quick-hotkey`, only under `NIB_E2E=1`); registration itself is real
+     and logged. That AltGr+, types nothing on the Swedish layout was checked with
+     `ToUnicodeEx` against layout 0000041D, not by typing.
+   - **The column and bullet fixes on the owner's own notebook.** His existing rows
+     were never opened in 0.24.19+; the load-time repair (`tidyColumnCells`) should
+     put loose text in lines, and his reported right-column case is reproduced and
+     fixed in a scratch note only.
+   - **How the floating column strip looks.** Its position was measured, not
+     looked at; while it shows it covers the right end of the line above the row.
+   - **Ctrl+Z after a list command in a column** (`listCommand` adds and removes
+     fences around Chromium's command), after "Back to text", and after
+     Backspace taking a row apart - the last two have no undo entry at all.
+9. **Quick record, known gaps** (see DECISIONS 2026-11-27): focus may go to an
+   always-on-top sticky window when the prompt hides; a sticky window with the
+   Inbox note open could overwrite a recording landing there; there is no
+   single-instance lock; the hotkey's registration is read once at start; a
+   quick start clears the main window's search and folder scope.
+10. **Tab in a list inside a column indents** rather than moving to the next
+    column. Left as is on purpose (DECISIONS 2026-11-27); a decision for the
+    owner if it keeps catching him.
 
 Everything else in the first version's scope is done: the three panes, the
 sidebar, the editor, persistence, inline images, sticky windows, drag and drop,
