@@ -124,6 +124,16 @@ export function applyRecordingBlocks(root: HTMLElement): void {
         : voiceCount >= 2
           ? ` · ${voiceCount} voices, click a name to rename it`
           : ` · speakers not told apart: ${block.dataset.voicesWhy ?? 'no reason given'}`
+    /*
+     * A call whose voices could not be used says so, and why, on the block: its
+     * lines are labelled by which channel was louder, the way they were before
+     * calls were labelled by voice, and a reader comparing two transcripts should
+     * not have to open a log to learn which kind this is.
+     */
+    const call =
+      imported || (block.dataset.callWhy ?? '').length === 0
+        ? ''
+        : ` · labelled by channel only: ${block.dataset.callWhy}`
 
     /*
      * The offer to cut, when the file says the call ended before the recording did.
@@ -171,7 +181,7 @@ export function applyRecordingBlocks(root: HTMLElement): void {
      * purpose, and both offers sit on the block rather than behind a menu.
      */
     if (state === 'transcribed') {
-      block.textContent = `${kind} · ${length} · ${language} · transcribed${voices} · the audio is still here · `
+      block.textContent = `${kind} · ${length} · ${language} · transcribed${voices}${call} · the audio is still here · `
       const again = document.createElement('span')
       again.dataset.retranscribe = '1'
       again.textContent = 'transcribe again'

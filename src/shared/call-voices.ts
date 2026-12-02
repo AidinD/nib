@@ -14,27 +14,38 @@
  *    - the owner's own words are handed to the far side, silently, for as long as
  *    it lasts. On that meeting it was the last thirteen minutes.
  *
- * So the channels no longer say who spoke; voices do. The two channels are mixed
- * and the voices separated (the same models a one-microphone recording uses), and
- * the channels are asked one question instead, over the whole meeting: which of
- * those voices is the one nearest the microphone. A stretch where the channel
- * test goes wrong cannot move a whole voice, because the answer is read off the
- * best fifth of everything that voice said - and the voice, not the channel,
- * decides each line. The best fifth rather than the middle, because the stretch
- * that went wrong on that meeting was more than half of it: a voice in the room
- * still has its moments of being clearly nearest the microphone, and a voice on
- * the call never has one, since it reaches the microphone only through the room.
+ * So the channels no longer say who spoke on each line; voices do. The two
+ * channels are mixed and the voices separated (the same models a one-microphone
+ * recording uses), and the channels are asked about each VOICE instead, over the
+ * whole call: is it nearer the microphone, or on the speaker channel? A stretch
+ * where the channel test goes wrong cannot move a whole voice, because the answer
+ * is read off the best fifth of everything that voice said. The best fifth rather
+ * than the middle, because the stretch that went wrong on that meeting was more
+ * than half of it: a voice in the room still has its moments of being clearly
+ * nearest the microphone, and a voice on the call never has one, since it reaches
+ * the microphone only through the room.
  *
- * The owner's voice is printed as the microphone side ("Jag"), as before. The
- * others are the far side: one of them prints as the far side's name, as before;
- * two or more print as Speaker 1, Speaker 2 and are named the way a one-microphone
- * recording's are.
+ * ## Side first, because the separation splits people
  *
- * When it cannot tell - fewer than two voices, no voice clearly nearer the
- * microphone than the rest, or nobody on the speaker channel at all - nothing is
- * relabelled and whisper's channel labels
- * stand. That is the old behaviour, kept as the fallback rather than replaced by a
- * guess. See DECISIONS 2026-12-01.
+ * On the first real call it ran on (two people, 26 minutes) the separation found
+ * 56 voices. 0.24.22 looked for ONE voice nearest the microphone and compared it
+ * with the runner-up; the runner-up was another fragment of the owner, so it
+ * decided "not a call" and kept the channel labels without anyone seeing why. So
+ * every voice is now put on a side on its own: clearly louder on the microphone is
+ * the owner, however many fragments he comes in; clearly louder on the speakers is
+ * the far side. Neither side depends on the separation counting people right.
+ *
+ * Counting the far side does, so it is only trusted when the separation shows it
+ * can count: the owner is one person, so when his side came out as essentially one
+ * voice, the far side's voices are taken as people - two to four, each with a real
+ * share of the far side's time - and print as Speaker 1, Speaker 2. Otherwise the
+ * far side prints as one person, under its name, as before 0.24.22.
+ *
+ * When it cannot tell - no voice clearly louder on the speaker channel (a meeting
+ * in the room with nothing playing, or speakers so loud the microphone hears them
+ * as well as the loopback), or none clearly nearer the microphone - nothing
+ * is relabelled and whisper's channel labels stand, with the reason given on the
+ * recording's block and in the level log. See DECISIONS 2026-12-02.
  *
  * Pure, so `npm test` reaches it without an app or an engine.
  */
@@ -48,23 +59,32 @@ export const SILENCE_DB = -50
 /** Where decibels stop: below this a channel is treated as silent, not as minus infinity. */
 export const FLOOR_DB = -70
 
-/** The least a voice must have said - two seconds of sound - to take part. */
+/** The least each side must have - two seconds of sound - for there to be a call to label. */
 export const MIN_FRAMES = 20
 
 /** Which share of a voice's frames its lead is read at: the 80th percentile. */
 export const LEAD_PERCENTILE = 0.8
 
 /**
- * How much nearer the microphone the owner's voice must be than the nearest of
- * the others, at that percentile, before it is trusted.
+ * How far a voice's lead must be from level, either way, to put it on a side.
  *
- * A voice in the room reaches a desk microphone first and directly, and reaches
- * the speaker channel not at all; a voice on the call reaches the speaker channel
- * directly and the microphone only through the room. On a working setup the gap
- * is twenty decibels or more. Six is a margin that a voice merely sitting on the
- * louder side of a bad stretch does not clear.
+ * A voice in the room reaches a desk microphone directly and the speaker channel
+ * not at all; a voice on the call reaches the speaker channel directly and the
+ * microphone only through the room. On the first real call the two sides sat at
+ * +11 to +45 dB and -6 to -39 dB. A voice within 6 dB of level is on neither, and
+ * its lines keep whisper's own label.
  */
-export const MIC_MARGIN_DB = 6
+export const SIDE_DB = 6
+
+/** The owner's largest voice must hold this share of his side for the separation to be trusted to count. */
+export const COHERENT_SHARE = 0.8
+
+/** A far voice counts as a person with at least this share of the far side's time, and ten seconds. */
+export const PERSON_SHARE = 0.15
+export const PERSON_FRAMES = 100
+
+/** The far side is split into at most this many people. */
+export const MAX_FAR = 4
 
 /** Per-frame RMS of each channel, linear, 0..1. */
 export interface ChannelLevels {
@@ -144,7 +164,7 @@ function percentile(values: number[], share: number): number {
 /** One voice, as the channels saw it - kept in the level log so a run can be read afterwards. */
 export interface VoiceLead {
   voice: number
-  /** Frames with sound in them, inside this voice's lines. */
+  /** Frames where this voice is speaking, inside its lines. */
   frames: number
   /** Microphone minus speakers, in dB, at LEAD_PERCENTILE of those frames. */
   lead: number
@@ -153,9 +173,13 @@ export interface VoiceLead {
 export interface CallVerdict {
   /** Voices the separation found in the lines. */
   voices: number
-  /** The voice taken for the owner, as the separation numbered it, or null. */
-  mine: number | null
-  /** Voices on the far side, after the owner's is taken out. */
+  /** The voices taken for the owner, as the separation numbered them. Empty when it fell back. */
+  mine: number[]
+  /** The voices taken for the far side. */
+  theirs: number[]
+  /** Whether the owner's side came out as one voice - the test for trusting a far-side count. */
+  coherent: boolean
+  /** How many people the far side is printed as: 1, or 2 to MAX_FAR when split. 0 when it fell back. */
   far: number
   /** Why nothing was relabelled, when nothing was. */
   why?: string
@@ -163,17 +187,18 @@ export interface CallVerdict {
 }
 
 /**
- * Label a two-channel call by voice, with the channels deciding which voice is
- * the owner's.
+ * Label a two-channel call by voice, the channels deciding which side each
+ * voice is on.
  *
  * `segments` come from `labelSegments`: whisper's lines with `voice` set where the
  * separation placed them. Returns them relabelled:
  *
- *  - the owner's voice: `speaker: '0'`, no `voice` - printed as the microphone side;
- *  - one far voice: `speaker: '1'`, no `voice` - printed as the far side's name;
- *  - two or more far voices: `voice` 1..n in the order they first speak;
- *  - a line no voice was placed on: as whisper labelled it, except that a far-side
- *    label becomes `?` when the far side is more than one person.
+ *  - a voice on the owner's side: `speaker: '0'`, no `voice` - printed as "Jag";
+ *  - the far side as one person: `speaker: '1'`, no `voice` - its name, as before;
+ *  - the far side split: `voice` 1..n for each person, in the order they first
+ *    speak; a line on a far fragment too small to be a person is `?`;
+ *  - a voice on neither side, and a line no voice was placed on: whisper's own
+ *    label - except a far-side one becomes `?` when the far side is split.
  *
  * Or `segments: null` when it cannot tell, and the caller keeps whisper's labels.
  */
@@ -218,55 +243,69 @@ export function labelCall<S extends Timed>(
       return {
         voice,
         frames: leads.length,
-        lead: leads.length === 0 ? FLOOR_DB : Math.round(percentile(leads, LEAD_PERCENTILE) * 10) / 10
+        lead: leads.length === 0 ? 0 : Math.round(percentile(leads, LEAD_PERCENTILE) * 10) / 10
       }
     })
     .sort((a, b) => b.lead - a.lead)
-  // A voice with a couple of seconds or less - a laugh, a cough - neither wins
-  // nor stands in the way of the one that does.
-  const heard = table.filter((row) => row.frames >= MIN_FRAMES)
+
+  const mineRows = table.filter((row) => row.frames > 0 && row.lead >= SIDE_DB)
+  const theirRows = table.filter((row) => row.frames > 0 && row.lead <= -SIDE_DB)
+  const total = (rows: VoiceLead[]): number => rows.reduce((sum, row) => sum + row.frames, 0)
+  const mineFrames = total(mineRows)
+  const theirFrames = total(theirRows)
+  const coherent =
+    mineRows.length > 0 && Math.max(...mineRows.map((row) => row.frames)) >= COHERENT_SHARE * mineFrames
 
   const give = (why: string): { segments: null; far: number; verdict: CallVerdict } => ({
     segments: null,
     far: 0,
-    verdict: { voices: table.length, mine: null, far: 0, why, leads: table }
+    verdict: { voices: table.length, mine: [], theirs: [], coherent, far: 0, why, leads: table }
   })
-  if (heard.length < 2) {
-    return give(heard.length === 0 ? 'no voice was heard' : 'only one voice was heard')
+  if (theirFrames < MIN_FRAMES) {
+    return give('no voice was clearly louder on the speaker channel than on the microphone')
   }
-  const [nearest, next] = heard
-  /*
-   * A call has its far side on the speaker channel. When even the second-nearest
-   * voice is louder on the microphone, nobody is: a meeting in the room, recorded
-   * with nothing playing - and then "nearest the microphone" only means
-   * "loudest", which would hand the owner's name to whoever sat closer.
-   */
-  if (next.lead >= 0) {
-    return give(`the other voices are not on the speaker channel, so this is not a call (${next.lead} dB)`)
-  }
-  if (nearest.lead - next.lead < MIC_MARGIN_DB) {
-    return give(`no voice was clearly nearest the microphone (${nearest.lead} against ${next.lead} dB)`)
+  if (mineFrames < MIN_FRAMES) {
+    return give('no voice was clearly nearer the microphone than the speakers')
   }
 
-  const mine = nearest.voice
+  // The far side's people, when the separation has shown it can count them.
+  const people = theirRows.filter(
+    (row) => row.frames >= PERSON_FRAMES && row.frames >= PERSON_SHARE * theirFrames
+  )
+  const split =
+    coherent && people.length >= 2 && people.length <= MAX_FAR && total(people) >= COHERENT_SHARE * theirFrames
+  const mine = new Set(mineRows.map((row) => row.voice))
+  const theirs = new Set(theirRows.map((row) => row.voice))
+  const persons = new Set(people.map((row) => row.voice))
   const numbers = new Map<number, number>()
-  for (const segment of segments) {
-    if (segment.voice !== undefined && segment.voice !== mine && !numbers.has(segment.voice)) {
-      numbers.set(segment.voice, numbers.size + 1)
+  if (split) {
+    for (const segment of segments) {
+      if (segment.voice !== undefined && persons.has(segment.voice) && !numbers.has(segment.voice)) {
+        numbers.set(segment.voice, numbers.size + 1)
+      }
     }
   }
-  const far = numbers.size
+  const far = split ? numbers.size : 1
+
   const relabelled = segments.map((segment) => {
-    if (segment.voice === undefined) {
-      // A far-side line no voice was placed on cannot carry the far side's one
-      // name when the far side is several people; it is a question mark.
-      return far >= 2 && segment.speaker === '1' ? ({ ...segment, speaker: '?' } as S) : segment
-    }
     const { voice, ...rest } = segment
-    if (voice === mine) {
+    if (voice !== undefined && mine.has(voice)) {
       return { ...rest, speaker: '0' } as S
     }
-    return far >= 2 ? ({ ...rest, speaker: '1', voice: numbers.get(voice) } as S) : ({ ...rest, speaker: '1' } as S)
+    if (voice !== undefined && theirs.has(voice)) {
+      if (!split) {
+        return { ...rest, speaker: '1' } as S
+      }
+      const number = numbers.get(voice)
+      return (number === undefined ? { ...rest, speaker: '?' } : { ...rest, speaker: '1', voice: number }) as S
+    }
+    // On neither side, or placed on no voice: whisper's label, which cannot name
+    // one far-side person when there are several.
+    return (split && rest.speaker === '1' ? { ...rest, speaker: '?' } : rest) as S
   })
-  return { segments: relabelled, far, verdict: { voices: table.length, mine, far, leads: table } }
+  return {
+    segments: relabelled,
+    far,
+    verdict: { voices: table.length, mine: [...mine], theirs: [...theirs], coherent, far, leads: table }
+  }
 }

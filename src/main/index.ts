@@ -352,20 +352,37 @@ function registerIpc(): void {
     path: string,
     seconds: number,
     result: Transcribed
-  ): Promise<Transcribed & { voices?: { count: number; took: number } }> => {
+  ): Promise<Transcribed & { voices?: { count: number; took: number }; call?: { why: string } }> => {
     if (!result.segments.some((segment) => segment.speaker !== undefined)) {
       return result
     }
-    const levels = await readCallLevels(path).catch(() => null)
+    /*
+     * Every way a two-channel call can end without relabelling says why: on the
+     * console, in the level log, and on the recording's block - the one a person
+     * sees. 0.24.22 fell back on the first real call it met and only the log
+     * knew. A one-channel file is not a call and gets no reason; whisper labels
+     * no sides in it, which is how it is recognised above.
+     */
+    let levels: Awaited<ReturnType<typeof readCallLevels>>
+    try {
+      levels = await readCallLevels(path)
+    } catch (error) {
+      const why = `the recording could not be read for its levels: ${error instanceof Error ? error.message : String(error)}`
+      console.log(`[nib] call kept channel labels: ${why}`)
+      return { ...result, call: { why } }
+    }
     if (levels === null) {
       return result
     }
+    const measured = levels
+    const keep = async (why: string): Promise<Transcribed & { call: { why: string } }> => {
+      console.log(`[nib] call kept channel labels: ${why}`)
+      await logLabelling(path, measured, { voices: 0, mine: [], theirs: [], coherent: false, far: 0, why, leads: [] })
+      return { ...result, call: { why } }
+    }
     const voicesReady = voicesStatus(whisperRoots())
     if (!voicesReady.ready) {
-      const why = `voice models not ready: ${voicesReady.why ?? 'unknown'}`
-      console.log(`[nib] call kept channel labels: ${why}`)
-      await logLabelling(path, levels, { voices: 0, mine: null, far: 0, why, leads: [] })
-      return result
+      return keep(`the voice models are not ready: ${voicesReady.why ?? 'no reason given'}`)
     }
     if (!sender.isDestroyed()) {
       sender.send('transcribe:voices')
@@ -381,16 +398,14 @@ function registerIpc(): void {
       const found = await diarizeFile(mix, seconds, whisperRoots())
       const took = Math.round((Date.now() - started) / 1000)
       if (!found.ok) {
-        console.log(`[nib] call voices not separated after ${took}s: ${found.why}`)
-        await logLabelling(path, levels, { voices: 0, mine: null, far: 0, why: found.why, leads: [] })
-        return result
+        return keep(found.why)
       }
       const placed = labelSegments(result.segments, found.turns)
       const call = labelCall(placed.segments, levels)
       console.log(`[nib] call in ${took}s: ${describeVerdict(call.verdict)}`)
       await logLabelling(path, levels, call.verdict)
       if (call.segments === null) {
-        return result
+        return { ...result, call: { why: call.verdict.why ?? 'no reason given' } }
       }
       return {
         ...result,
@@ -398,8 +413,8 @@ function registerIpc(): void {
         ...(call.far >= 2 ? { voices: { count: call.far, took } } : {})
       }
     } catch (error) {
-      console.error('[nib] call labelling failed, keeping channel labels', error)
-      return result
+      console.error('[nib] call labelling failed', error)
+      return keep(`the voice labelling failed: ${error instanceof Error ? error.message : String(error)}`)
     } finally {
       await fs.rm(mix, { force: true }).catch(() => undefined)
     }

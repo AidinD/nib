@@ -281,8 +281,9 @@ export async function logLabelling(recording: string, levels: ChannelLevels, ver
 /** For the console line a run leaves: each voice's lead, readable. */
 export function describeVerdict(verdict: CallVerdict): string {
   const leads = verdict.leads.map((row) => `v${row.voice} ${row.lead}dB/${row.frames}`).join(', ')
-  return verdict.mine === null
+  return verdict.mine.length === 0
     ? `kept channel labels: ${verdict.why} [${leads}]`
-    : `owner is v${verdict.mine}, ${verdict.far} far voice(s) [${leads}]`
+    : `owner is ${verdict.mine.length} voice(s)${verdict.coherent ? ', one of them most of it' : ', split up'}, ` +
+        `far side ${verdict.theirs.length} voice(s) printed as ${verdict.far} [${leads}]`
 }
 

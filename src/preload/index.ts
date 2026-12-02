@@ -175,6 +175,8 @@ const api = {
     text: string
     /** Present when `voices` was asked for. `why` says why the lines are unlabelled. */
     voices?: { count: number; why?: string; took: number }
+    /** For a two-channel call whose voices were not used: why the lines are labelled by channel. */
+    call?: { why: string }
   }> => ipcRenderer.invoke('transcribe:run', args),
 
   /** Whether the voice models are installed, and if not, which file is missing where. */

@@ -18,13 +18,37 @@
  *   - the level log was written, with what the labeller decided.
  */
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { check } from './editor.mjs'
 
 export default async (page) => {
+  /*
+   * Always, engines or not: a call whose voices could not be used says so on its
+   * block, with the reason - 0.24.22 fell back on a real call and only the log
+   * knew. Written as transcribed with a reason, the way a fallback leaves it.
+   */
+  // A real file, or the block loads as lost: a second of stereo silence.
+  const scratch = join(tmpdir(), `nib-e2e-${process.pid}`, 'recordings')
+  mkdirSync(scratch, { recursive: true })
+  const silent = join(scratch, 'note-e2e-2026-12-01T09-00-00.wav')
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0, 'ascii'); header.writeUInt32LE(36 + 64000, 4); header.write('WAVEfmt ', 8, 'ascii')
+  header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(2, 22); header.writeUInt32LE(16000, 24)
+  header.writeUInt32LE(64000, 28); header.writeUInt16LE(4, 32); header.writeUInt16LE(16, 34); header.write('data', 36, 'ascii'); header.writeUInt32LE(64000, 40)
+  writeFileSync(silent, Buffer.concat([header, Buffer.alloc(64000)]))
+  await page.waitFor(`document.querySelector('.card') !== null`)
+  await page.eval(`
+    const doc = await window.nib.readNote('note-e2e')
+    const block = '<div data-recording="${silent.replace(/\\/g, '\\\\\\\\')}" data-seconds="1" data-language="sv" data-state="transcribed" data-call-why="no voice was clearly nearer the microphone than the speakers"></div><p><br></p>'
+    await window.nib.writeNote({ ...doc, html: doc.html + block })
+    return true`)
+  await page.click('.card')
+  await page.waitFor(`[...document.querySelectorAll('.doc-body [data-recording]')].some(b => b.textContent.includes('labelled by channel only: no voice was clearly nearer'))`, 'the reason on the block')
+  check(true, 'a call that fell back says so on its block, with the reason')
+
   const dir = (process.env.NIB_E2E_CALL ?? '').trim()
   if (dir.length === 0) {
     console.log('  SKIPPED: NIB_E2E_CALL is not set - make a fixture with scripts/make-call-fixture.mjs')
@@ -44,11 +68,14 @@ export default async (page) => {
     const block = '<div data-recording="${path.replace(/\\/g, '\\\\\\\\')}" data-seconds="${schedule.seconds}" data-language="en" data-state="recorded"></div><p><br></p>'
     await window.nib.writeNote({ ...doc, html: doc.html + block })
     return true`)
+  // The note is already open from the check above; a reload reads it from disk again.
+  await page.eval(`location.reload(); return true`)
+  await page.waitFor(`document.querySelector('.card') !== null`)
   await page.click('.card')
   await page.waitFor(`document.querySelector('.doc-body [data-recording][data-state="recorded"]') !== null`, 'the recording block')
 
   const started = Date.now()
-  await page.eval(`document.querySelector('.doc-body [data-recording]').click(); return true`)
+  await page.eval(`document.querySelector('.doc-body [data-recording][data-state="recorded"]').click(); return true`)
   await page.waitFor(`document.querySelector('.doc-body [data-transcript]') !== null`, 'the transcript', 900)
   console.log(`  transcribed and labelled in ${Math.round((Date.now() - started) / 1000)}s`)
 
@@ -87,5 +114,5 @@ export default async (page) => {
   check(existsSync(log), 'the level log was written')
   const written = JSON.parse(readFileSync(log, 'utf-8'))
   check(written.mic.length === written.sys.length && written.mic.length >= schedule.seconds - 1, `one level a second on each channel (${written.mic.length})`)
-  check(written.labelling?.mine !== null && written.labelling?.far === 2, `and what the labeller decided (${JSON.stringify(written.labelling?.leads)})`)
+  check((written.labelling?.mine ?? []).length > 0 && written.labelling?.coherent === true && written.labelling?.far === 2, `and what the labeller decided (${JSON.stringify(written.labelling?.leads)})`)
 }

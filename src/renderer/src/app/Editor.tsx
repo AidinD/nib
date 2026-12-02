@@ -1767,12 +1767,16 @@ export function Editor({
          * What became of the voices, for the block to say. Stored as attributes
          * so a reload says it too, and set the same way on both paths below.
          */
-        const blockData: Record<string, string> =
-          result.voices === undefined
+        const blockData: Record<string, string> = {
+          ...(result.voices === undefined
             ? {}
             : result.voices.count >= 2
               ? { voices: String(result.voices.count) }
-              : { voices: String(result.voices.count), voicesWhy: result.voices.why ?? 'only one voice was heard' }
+              : { voices: String(result.voices.count), voicesWhy: result.voices.why ?? 'only one voice was heard' }),
+          // Always set, empty when the voices were used, so a run that worked
+          // clears the reason an earlier run left - see applyRecordingBlocks.
+          callWhy: result.call?.why ?? ''
+        }
         const transcript = holder.firstElementChild
         if (transcript === null) {
           return

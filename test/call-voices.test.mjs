@@ -73,13 +73,13 @@ describe('a call with two people on the far side', () => {
     const { segments, levels: lv } = call([1, 2, 3, 2, 1, 2, 3, 2])
     const result = labelCall(segments, lv)
     assert.equal(result.far, 2)
-    assert.equal(result.verdict.mine, 2)
+    assert.deepEqual(result.verdict.mine, [2])
     const labels = result.segments.map((s) => (s.voice === undefined ? `side${s.speaker}` : `v${s.voice}`))
     assert.deepEqual(labels, ['v1', 'side0', 'v2', 'side0', 'v1', 'side0', 'v2', 'side0'])
   })
 
   it('prints as the owner\'s name and Speaker 1, Speaker 2', () => {
-    const { segments, levels: lv } = call([1, 2, 3])
+    const { segments, levels: lv } = call([1, 2, 3, 2, 1, 2, 3, 2])
     const result = labelCall(segments, lv)
     const html = transcriptHtml(result.segments, 1, { mine: 'Jag', theirs: 'De' }, { count: result.far })
     assert.match(html, /data-speaker="v1">Speaker 1</)
@@ -129,7 +129,7 @@ describe('the owner\'s channel going wrong for a stretch', () => {
     const { segments, levels: lv } = call(turns, (s) => (s >= 20 ? [-40, -22] : OWNER))
     const result = labelCall(segments, lv)
     assert.equal(result.segments, null)
-    assert.match(result.verdict.why, /clearly nearest/)
+    assert.match(result.verdict.why, /clearly nearer/)
   })
 })
 
@@ -162,7 +162,7 @@ describe('what the review found', () => {
     const lv = levels(40, (s) => (s % 20 < 10 ? [-15, -200] : [-25, -200]))
     const result = labelCall(segments, lv)
     assert.equal(result.segments, null)
-    assert.match(result.verdict.why, /not a call/)
+    assert.match(result.verdict.why, /louder on the speaker channel/)
   })
 
   it('a noisy microphone in the far side\'s pauses does not make a far voice the owner', () => {
@@ -177,7 +177,7 @@ describe('what the review found', () => {
       return s % 10 < 5 ? FAR : [-45, -200]
     })
     const result = labelCall(segments, lv)
-    assert.equal(result.verdict.mine, 2, JSON.stringify(result.verdict))
+    assert.deepEqual(result.verdict.mine, [2], JSON.stringify(result.verdict))
     assert.equal(result.far, 2)
   })
 
@@ -190,15 +190,72 @@ describe('what the review found', () => {
       lv.sys[f] = 10 ** (-60 / 20)
     }
     const result = labelCall(segments, lv)
-    assert.equal(result.verdict.mine, 2, JSON.stringify(result.verdict))
+    // As clean as the owner, so on his side - and it does not stop the far side
+    // being split, because the owner is still one voice for nearly all of it.
+    assert.ok(result.verdict.mine.includes(2) && result.verdict.coherent, JSON.stringify(result.verdict))
+    assert.equal(result.segments.at(-1).speaker, '0')
   })
 
   it('a far-side line no voice was placed on is "?" when the far side is several people', () => {
-    const { segments, levels: lv } = call([1, 2, 3])
-    segments.push(line(30, 31, undefined, '1'))
+    const { segments, levels: lv } = call([1, 2, 3, 2, 1, 2, 3, 2])
+    segments.push(line(80, 81, undefined, '1'))
     const result = labelCall(segments, lv)
     assert.equal(result.far, 2)
     assert.equal(result.segments.at(-1).speaker, '?')
+  })
+})
+
+describe('a separation that splits people into fragments', () => {
+  /*
+   * The first real call: two people came back as 56 voices. 0.24.22 compared the
+   * owner's biggest fragment with the runner-up - another fragment of the owner -
+   * decided "not a call", and kept whisper's labels without saying so. Here the
+   * owner is five fragments and the one far-side person is three, two of them big.
+   */
+  const OWNER_PARTS = [2, 4, 5, 6, 7]
+  const FAR_PARTS = [1, 1, 3, 1, 3, 8]
+  function fragmented() {
+    const segments = []
+    const who = []
+    let at = 0
+    for (let turn = 0; turn < 12; turn += 1) {
+      const owner = turn % 2 === 1
+      const voice = owner ? OWNER_PARTS[Math.floor(turn / 2) % OWNER_PARTS.length] : FAR_PARTS[Math.floor(turn / 2) % FAR_PARTS.length]
+      segments.push(line(at, at + 9, voice, owner ? '0' : '1'))
+      for (let s = at; s < at + 10; s += 1) who[s] = s < at + 9 ? (owner ? 'owner' : 'far') : null
+      at += 10
+    }
+    const lv = levels(at, (s) => (who[s] === null ? SILENT : who[s] === 'owner' ? OWNER : FAR))
+    return { segments, levels: lv }
+  }
+
+  it('still gives every owner line to the owner', () => {
+    const { segments, levels: lv } = fragmented()
+    const result = labelCall(segments, lv)
+    assert.notEqual(result.segments, null, JSON.stringify(result.verdict))
+    const owner = result.segments.filter((_, i) => i % 2 === 1)
+    assert.ok(owner.every((s) => s.speaker === '0' && s.voice === undefined), JSON.stringify(owner))
+    assert.deepEqual([...result.verdict.mine].sort(), [2, 4, 5, 6, 7])
+  })
+
+  it('prints the far side as one person, because the owner\'s own split shows the count cannot be trusted', () => {
+    const { segments, levels: lv } = fragmented()
+    const result = labelCall(segments, lv)
+    assert.equal(result.verdict.coherent, false)
+    assert.equal(result.far, 1)
+    const far = result.segments.filter((_, i) => i % 2 === 0)
+    assert.ok(far.every((s) => s.speaker === '1' && s.voice === undefined), JSON.stringify(far))
+    const html = transcriptHtml(result.segments, 2, { mine: 'Jag', theirs: 'De' }, undefined)
+    assert.match(html, /data-speaker="theirs">De</)
+    assert.doesNotMatch(html, /data-speaker="v\d/)
+  })
+
+  it('says why when it keeps whisper\'s labels, so nothing falls back unseen', () => {
+    const segments = [line(0, 9, 1, '0'), line(10, 19, 2, '0')]
+    const lv = levels(20, () => [-20, -200])
+    const result = labelCall(segments, lv)
+    assert.equal(result.segments, null)
+    assert.ok((result.verdict.why ?? '').length > 0)
   })
 })
 

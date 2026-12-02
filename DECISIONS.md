@@ -3,6 +3,71 @@
 Newest first.
 Each entry records the decision, what else was considered, and why the choice was made.
 
+## 2026-12-02 - A call's voices are put on a side one by one, and a fallback says so on the block
+
+**What the first real call showed.** On a 26-minute two-person call, 0.24.22's voice
+labelling did not run, and nothing on screen said so. The separation returned
+56 voices for two people. The labeller looked for the one voice nearest the
+microphone and compared it with the runner-up. The runner-up was another
+fragment of the owner, so it decided "not a call" and kept whisper's channel
+labels. Only the level log knew.
+
+**Decided.**
+
+- **Side first.** Each voice is put on a side on its own, by its lead (unchanged:
+  the 80th percentile of mic minus speakers over its speaking frames). At least
+  +6 dB is the owner and at most -6 dB is the far side. A voice in between keeps
+  whisper's label per line. However many fragments the owner comes in, all are
+  "Jag"; the far side's fragments are the far side. On that call the sides were
+  +11 to +45 dB and -6.2 to -39 dB: nothing in between, but the nearest far
+  voice only 0.2 dB inside the line.
+- **The far side is split into people only when the separation has shown it can
+  count.** The owner is one person, so the test is whether his side came out as
+  essentially one voice (its largest holds 80%). Only then are far voices that
+  each hold 15% of the far side's time, and ten seconds, taken as people: two to
+  four of them, together covering 80%. Otherwise the far side is printed as one
+  person under its name, as before 0.24.22. On that call the owner's largest
+  voice held 56% of his side, so the one remote person stays one. Without the
+  test, the two biggest far fragments (2064 and 1663 frames) would have become
+  two speakers for one person.
+- **A fallback is visible.** When the voices of a two-channel call are not used,
+  the recording's block reads "labelled by channel only: <reason>". That covers
+  levels unreadable, models missing, separation failed, no voice clearly on the
+  speaker channel, and none clearly nearer the microphone. The reason also goes
+  to the console and, where the levels could be read, the level log. A
+  one-channel recording is not a call and says nothing. The reason is shown while
+  the block is a transcribed recording; once the audio is discarded the block no
+  longer shows it, and the level log keeps it.
+
+**Re-checked against that call's level log.** I applied the new rules to the
+logged voice table. They would have run: the owner as 20 voices (2412 frames),
+the far side as 36 voices (5841 frames) printed as one person, and no voice left
+on neither side. Which way each line would then go depends on where the
+separation placed it, and the log does not keep that. The six lines the owner
+found wrong are short lines at a change of speaker (PLAN, item 10). Whether
+voice placement gets them right is not known until the next call is
+transcribed again.
+
+**Known limits, found in review and not solved by this.**
+- A fragment of the owner's own voice that the separation forms from a bad
+  stretch alone - his voice coming back through the speakers, or the microphone
+  down - has a far-side lead and is printed as the far side. Nothing on the levels
+  tells it from a real far-side voice. The owner being split up does at least stop
+  the far side from being counted into people, so such a fragment cannot become a
+  separate "Speaker".
+- The lead is read at the 80th percentile so that the owner survives a long bad
+  stretch, which leans every voice toward the microphone side. A small far
+  fragment made mostly of the owner's interjections at a change of speaker can
+  land on his side.
+- A far side that is very quiet on the loopback (around -40 dBFS) with a noisy
+  microphone can read as microphone-side in its pauses.
+
+**Tested.** A unit fixture with the owner in five fragments and the far side's one
+person in three (two of them large) fails on 0.24.22 and passes now: every
+owner line is "Jag" and the far side is one named person. The earlier synthetic
+cases and the real-engine TTS call (two far voices, the owner one voice) still
+split the far side into two.
+
 ## 2026-12-01 - A call is labelled by voice, and the channels only say which voice is the owner
 
 **The problem.** The owner records calls with a desk microphone and desk

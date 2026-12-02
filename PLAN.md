@@ -371,6 +371,12 @@ Every requirement on the original list is now built. What is left is smaller:
    - **Ctrl+Z after a list command in a column** (`listCommand` adds and removes
      fences around Chromium's command), after "Back to text", and after
      Backspace taking a row apart - the last two have no undo entry at all.
+9. **Quick record, known gaps** (see DECISIONS 2026-11-27): focus may go to an
+   always-on-top sticky window when the prompt hides; a sticky window with the
+   Inbox note open could overwrite a recording landing there; there is no
+   single-instance lock; the hotkey's registration is read once at start; a
+   quick start clears the main window's search and folder scope.
+
 10. **Check the next real two-channel call against the call labelling (0.24.22).**
     Before discarding its audio, open
     `%APPDATA%\nib\recording-levels\<recording>.json`.
@@ -380,8 +386,11 @@ Every requirement on the original list is now built. What is left is smaller:
       under its usual speaking level while the owner talks is the microphone
       dropping. A stretch where `sys` rises as he talks is his voice coming back
       through the speaker channel.
-    - `labelling.leads` should show one voice far ahead (tens of dB) and the rest
-      negative.
+    - `labelling.leads` should show the owner's voices well above +6 dB and the
+      far side's well below -6 dB, with none in between. From 0.24.23,
+      `labelling.mine` and `labelling.theirs` list the voices on each side, and
+      `labelling.coherent` says whether the owner came out as one voice - the
+      condition for splitting the far side into people.
     - **Fixed means:** in the transcript every turn he remembers as his is "Jag",
       including any stretch the level log shows going wrong; each far-side person
       is one Speaker number; `labelling.why` is absent.
@@ -412,15 +421,28 @@ Every requirement on the original list is now built. What is left is smaller:
         - 07:24: a 20-second line holding both sides.
         - 18:03 and 18:10: S and M mixed.
         Lines of 4 seconds or more agree with the levels in 103 of 111 cases.
+      - **0.24.23 makes the voice labelling run on a call like this.** It puts
+        each voice on a side on its own, and keeps the far side as one person
+        unless the owner came out as one voice. Applied to this call's logged
+        table: owner 20 voices, far side 36 voices printed as one person, none
+        in between. Whether the six lines come out right is not known until a
+        call is transcribed again on 0.24.23.
       - **Relabelling by the per-second majority instead fixes 23:55 and 24:03.**
         It makes 12:29 a `?`, but it would change 82 other lines, almost all
         against the owner's reading. One-second resolution is too coarse, and so
         are whisper's whole-second segment times. The boundary needs word times.
-9. **Quick record, known gaps** (see DECISIONS 2026-11-27): focus may go to an
-   always-on-top sticky window when the prompt hides; a sticky window with the
-   Inbox note open could overwrite a recording landing there; there is no
-   single-instance lock; the hotkey's registration is read once at start; a
-   quick start clears the main window's search and folder scope.
+11. **Parked at the owner's call (2026-12-02, "not now"): lines that straddle a
+    change of speaker.** About 1% of a call's lines - short ones where one person
+    stops and the other starts - carry about a second of each side in their
+    whole-second span, so they land on the wrong side or as `?` (PLAN item 10,
+    first real call). What it would take:
+    - whisper's word timestamps (token times to the hundredth), which keel does
+      not ask for or read today: a keel change to `transcribe`;
+    - the speaker turns taken from the two channels' levels, which on his setup
+      are decisive in 95% of seconds;
+    - each line split where the turn changes, words placed by their own times.
+    About a day of work across keel and Nib. Worth it only if the stray lines
+    bother him in use.
 
 Everything else in the first version's scope is done: the three panes, the
 sidebar, the editor, persistence, inline images, sticky windows, drag and drop,
