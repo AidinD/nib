@@ -390,6 +390,32 @@ Every requirement on the original list is now built. What is left is smaller:
       out as a Speaker number - the separation hearing his direct voice and his
       voice through the call as two people, which no synthetic test can show.
       Either way the log is the measurement to bring back.
+    - **First real call, 2026-12-02** (a 26-minute two-person call, Swedish,
+      Discord). The owner found it mostly right, with six wrong lines: three on
+      the wrong side and three `?`. What the log showed:
+      - **The voice labelling did not run.** The separation split two people
+        into 56 voices, and the runner-up to the owner was another piece of the
+        owner's own voice (+42.6 dB). The "not a call" guard therefore fired, and
+        the transcript is whisper's channel labels, as before 0.24.22. The owner
+        did not come back as a separate Speaker only because no voice labels were
+        applied at all. Splitting a far side of several people is still unproven,
+        and with this much splitting it would not work.
+      - **The channels themselves are clean.** 1333 of 1403 seconds with sound
+        have one channel more than 6 dB louder; the microphone was the louder
+        side in 28% of them.
+      - **All six misses are short lines at a change of speaker.** Each one's
+        printed span (whole seconds, ending where the next line starts) holds
+        about a second of each side. Per second, against the log:
+        - 12:29: M then S.
+        - 23:55: silence then S, then his speech begins.
+        - 24:03: M M, then S follows.
+        - 07:24: a 20-second line holding both sides.
+        - 18:03 and 18:10: S and M mixed.
+        Lines of 4 seconds or more agree with the levels in 103 of 111 cases.
+      - **Relabelling by the per-second majority instead fixes 23:55 and 24:03.**
+        It makes 12:29 a `?`, but it would change 82 other lines, almost all
+        against the owner's reading. One-second resolution is too coarse, and so
+        are whisper's whole-second segment times. The boundary needs word times.
 9. **Quick record, known gaps** (see DECISIONS 2026-11-27): focus may go to an
    always-on-top sticky window when the prompt hides; a sticky window with the
    Inbox note open could overwrite a recording landing there; there is no
