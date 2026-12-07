@@ -15,8 +15,8 @@ import { inMainWindow } from './quick'
  * header, behind the call.
  *
  * Modelled on PomPom's pinned mini widget (frameless, transparent, always on
- * top, bottom right of the work area), with three differences: it never takes
- * focus, it is kept out of screen captures, and it can be dismissed - × on the
+ * top, bottom right of the work area), with three differences: it is shown
+ * without taking focus, it is kept out of screen captures, and it can be dismissed - × on the
  * box - and brought back from the Listen strip or the recording bar. Dismissing
  * it changes nothing about the capture. The dismissal lasts until the capture
  * stops; the next one shows the box again.
@@ -187,6 +187,16 @@ export function cornerWorking(path: string, text: string | null, done?: string):
   push()
 }
 
+/*
+ * Nib in front, from a click on the box.
+ *
+ * A real click activates the box first, which gives Nib the right to take the
+ * foreground, and focus() is then enough. Without that right - a click Windows
+ * did not count as the last input, say - Windows refuses the focus and only
+ * flashes the taskbar button, and a window that was behind the call stays
+ * there. So it is also lifted to the top of the ordinary windows: on top for
+ * an instant and back, unless the person pinned it on top themselves.
+ */
 function openMain(): void {
   const window = mainWindows()[0]
   if (window === undefined || window.isDestroyed()) {
@@ -196,6 +206,11 @@ function openMain(): void {
     window.restore()
   }
   window.show()
+  if (!window.isAlwaysOnTop()) {
+    window.setAlwaysOnTop(true)
+    window.setAlwaysOnTop(false)
+  }
+  window.moveTop()
   window.focus()
 }
 

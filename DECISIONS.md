@@ -3,6 +3,61 @@
 Newest first.
 Each entry records the decision, what else was considered, and why the choice was made.
 
+## 2026-12-07 - The corner box takes real clicks: it may take focus (0.25.2)
+
+**What happened.** 0.25.1 installed, the box showed, and a click on it did not
+open Nib: "klick på den öppnar dock inte nib". No real click did anything on it
+- not the card, not Bookmark, Save or ×.
+
+**The cause.** The box was made unfocusable, so a click on it would not take the
+keyboard from the call. On Windows a click on a window that is not active is
+first put to the window as WM_MOUSEACTIVATE - should this activate you? - and
+Chromium answers that for a window that cannot be activated with
+MA_NOACTIVATEANDEAT: do not activate, and throw the click away. Measured by
+sending the box that message: 4 (eat), against 1 (activate) for the main window.
+Every e2e click passed because CDP puts the event into the page after that
+decision is made, so none of them went where a mouse goes.
+
+**Decided.**
+
+- **The box is focusable** and still shown without taking focus. A click on it
+  activates it, as a click on any window does, and that takes the keyboard
+  from the call's window until the call is clicked again. The keys,
+  Ctrl+Alt+B and Ctrl+Alt+S, remain the way to act without leaving it.
+- **Open lifts Nib to the top of the ordinary windows** as well as focusing it:
+  on top for an instant and back, unless pinned on top already. A real click
+  activates the box, which gives Nib the right to take the foreground and makes
+  focus() enough; the lift is for a click Windows did not count as input, where
+  focus() is refused and only flashes the taskbar.
+- **`test/e2e/corner-click.steps.mjs` clicks the box the way Windows does**,
+  through `scripts/win-click.ps1`: the hit test, WM_MOUSEACTIVATE, and only if
+  that does not say "eat", the button messages - to the window, not by moving
+  the pointer (CLAUDE.md). It failed on 0.25.1 at the first click (mouse-activate
+  4) and passes now: Bookmark bookmarks and is confirmed, Save files the buffer,
+  the card brings a minimised Nib back and in front of other windows, × hides
+  the box.
+
+**Rejected.** Keeping the box unfocusable and catching clicks some other way:
+Electron's window-message hook can watch WM_MOUSEACTIVATE but not change the
+answer, and anything that can needs native code in the app. Handing the focus
+back to the call after a click: Electron can only give it to the next window
+down, which under a window on top of everything is not reliably the call.
+
+**Not explained.** On 0.25.1 the owner found × worked and nothing else did. The
+same probe on 0.25.1's settings answers alike for all four: an ordinary hit on
+the page (HTCLIENT) and "eat" from WM_MOUSEACTIVATE, at the card, Bookmark,
+Save and ×. So by the messages × should have been thrown away too, and what let
+it through on his machine is not known. The fix does not rest on it: a
+focusable window is the ordinary case, the main window's own, which answers
+"activate".
+
+**Not verified.** A physical mouse press on the box. The messages are the ones
+Windows sends for a click, in its order, but the activation Windows performs
+after "activate" - which is what gives Nib the foreground - is not something a
+message can do. In the test the card brought Nib in front without it; with it,
+focus() alone should be enough. Nib behind another window but not minimised is
+not set up by the test: it would need the tester's own windows.
+
 ## 2026-12-07 - The corner box: listening and recording said on screen, and a bookmark seen to land
 
 **The ask**, after the first real use of Listen (0.25.0; a 74 s save with two
@@ -24,6 +79,8 @@ to transcribe" for about a minute while it was being transcribed.
   of the work area's corner, 280×92.
 - **It never takes focus.** It is clicked from inside a call, and a bookmark
   button that took the keyboard from the call's window would be worse than none.
+  (Undone in 0.25.2: an unfocusable window on Windows gets no clicks at all -
+  see the entry above.)
 - **A bookmark is confirmed on the box**, from any source - the key, the box,
   the strip - in amber for 2.5 s with a pulse ("Bookmarked", "Bookmarked · 3").
   The confirmation comes from the page after the bookmark is actually in the

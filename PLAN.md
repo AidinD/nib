@@ -474,8 +474,9 @@ Every requirement on the original list is now built. What is left is smaller:
     minute later, the amber bars in place. It asked for two things, both in
     0.25.1 (DECISIONS 2026-12-07, the corner box):
     - **The corner box.** Check in use: it shows when Listen starts and when a
-      recording starts; a real click on its Bookmark button lands without taking
-      the focus from the call; × hides it, and "Show box" on the strip brings it
+      recording starts; a real click on its Bookmark button lands (it does take
+      the focus from the call - 0.25.2, because an unfocusable box got no clicks
+      at all; a click on the card should bring Nib in front); × hides it, and "Show box" on the strip brings it
       back; it is **not** in a Teams or Zoom screen share while presenting.
     - **A bookmark seen to land**: Ctrl+Alt+B from inside a call should light
       the box amber with "Bookmarked" at once - also when the box is hidden.

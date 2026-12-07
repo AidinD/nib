@@ -249,9 +249,15 @@ export function closeQuickWindow(): void {
  * The corner box - see corner.ts. Made when a capture first starts, then kept,
  * hidden, like the quick prompt.
  *
- * Never focusable: it is clicked from inside a call, and taking the keyboard
- * away from the call's window to drop a bookmark would be the opposite of
- * helping. Windows still delivers clicks to it.
+ * Focusable, though it is shown without taking focus. 0.25.1 made it
+ * unfocusable, so a click would not take the keyboard from the call - and no
+ * click reached it at all: Windows asks a window whether a click should
+ * activate it (WM_MOUSEACTIVATE), Chromium answers MA_NOACTIVATEANDEAT for one
+ * that cannot be activated, and Windows throws the press away. Measured on the
+ * box: 4, against 1 for the main window. So a click on it now activates it, as a
+ * click on any window does; Ctrl+Alt+B and Ctrl+Alt+S are the way to act
+ * without leaving the call's window. test/e2e/corner-click.steps.mjs clicks it
+ * the way Windows does, which the CDP clicks in corner.steps.mjs never could.
  *
  * Kept out of screen captures (`setContentProtection`): it is for the person
  * at this screen, and presenting is exactly when it must not be in the picture.
@@ -273,7 +279,6 @@ export function cornerBoxWindow(width: number, height: number): BrowserWindow {
     hasShadow: false,
     resizable: false,
     movable: false,
-    focusable: false,
     alwaysOnTop: true,
     skipTaskbar: true,
     fullscreenable: false,
