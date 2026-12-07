@@ -7,8 +7,11 @@ import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import type { DrawingDoc, NibIndex, NoteDoc } from '@shared/types'
 import { ASSETS_DIR, migrateLegacyData, resolveDataDir } from './data-dir'
 import {
+  appendLead,
   appendSamples,
+  closeAllSavedBuffers,
   deleteRecording,
+  isSavingBuffer,
   audioByNote,
   isRecording,
   moveRecording,
@@ -34,6 +37,7 @@ import {
   stopBeforeClosing,
   unregisterQuickRecord
 } from './quick'
+import { forgetListening, registerReplay, unregisterReplay, updateReplayKeys } from './replay'
 import {
   allWindows,
   closeQuickWindow,
@@ -250,18 +254,22 @@ function registerIpc(): void {
    * every few hundred milliseconds for the length of a meeting, and a round trip
    * for each one buys nothing when there is no answer to wait for.
    */
-  ipcMain.handle('recording:start', async (_event, noteId: string, channels: number) => {
-    const path = await startRecording(recordingsDir(), noteId, channels)
+  ipcMain.handle('recording:start', async (_event, noteId: string, channels: number, withLead?: boolean) => {
+    const path = await startRecording(recordingsDir(), noteId, channels, withLead === true)
     // The taskbar's red dot - for every recording, however it was started.
     showRecordingIndicator(true)
+    // Ctrl+Alt+B drops a bookmark in a recording too, listening or not.
+    updateReplayKeys()
     return path
   })
   ipcMain.on('recording:chunk', (_event, chunk: Uint8Array) => appendSamples(chunk))
+  ipcMain.on('recording:lead', (_event, chunk: Uint8Array) => appendLead(chunk))
   ipcMain.handle('recording:stop', async () => {
     try {
       return await stopRecording()
     } finally {
       showRecordingIndicator(false)
+      updateReplayKeys()
     }
   })
   ipcMain.handle('recording:delete', (_event, path: string) => deleteRecording(path))
@@ -678,7 +686,16 @@ void app.whenReady().then(() => {
       }
     })
   })
-  onMainWindowCreated(stopBeforeClosing)
+  onMainWindowCreated((window) => {
+    stopBeforeClosing(window)
+    // The listening buffer lives in the main window's page; when that page goes,
+    // so does the buffer, and the keys and the ring must not say otherwise.
+    window.webContents.on('destroyed', () => {
+      if (mainWindows().every((other) => other === window || other.isDestroyed())) {
+        forgetListening()
+      }
+    })
+  })
 
   // A sticky window closing is the note being unpinned - unless the whole app is
   // going down, in which case the pins are exactly what should survive.
@@ -695,6 +712,7 @@ void app.whenReady().then(() => {
 
   // Ctrl+Alt+, - a recording from anywhere. See quick.ts. Before the window,
   // so its question about the key is answered.
+  registerReplay(recordingsDir)
   registerQuickRecord(async (noteId) => {
     const index = await store().loadIndex()
     for (const category of index.categories) {
@@ -751,14 +769,15 @@ app.on('before-quit', (event) => {
    * Quitting mid-meeting is exactly when someone would most want the recording,
    * so the quit waits for the patch - once, and only while a recording is open.
    */
-  if (isRecording()) {
+  if (isRecording() || isSavingBuffer()) {
     event.preventDefault()
-    void stopRecording().finally(() => app.quit())
+    void Promise.all([stopRecording(), closeAllSavedBuffers()]).finally(() => app.quit())
   }
 })
 
 app.on('will-quit', () => {
   unregisterQuickRecord()
+  unregisterReplay()
 })
 
 app.on('window-all-closed', () => {

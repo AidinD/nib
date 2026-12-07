@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AccentName, Prefs } from '../lib/prefs'
-import { ACCENTS, MEASURE_MAX, MEASURE_MIN, MEASURE_STEP } from '../lib/prefs'
+import { ACCENTS, LISTEN_MAX, LISTEN_MIN, LISTEN_STEP, MEASURE_MAX, MEASURE_MIN, MEASURE_STEP } from '../lib/prefs'
 
 /**
  * The settings popover: accent, serif body and the measure.
@@ -90,6 +90,21 @@ export function Settings({
               onChange={(event) => onChange({ ...prefs, measure: Number(event.target.value) })}
             />
             <span className="settings-value">{prefs.measure}</span>
+          </label>
+
+          {/* What Listen keeps: the last this-many minutes, in memory only. */}
+          <label className="settings-row" title="Listen keeps this many minutes, in memory only, until you save them. A shorter length takes effect the next time Listen is turned on.">
+            <span>Listen keeps</span>
+            <input
+              type="range"
+              className="settings-listen"
+              min={LISTEN_MIN}
+              max={LISTEN_MAX}
+              step={LISTEN_STEP}
+              value={prefs.listenMinutes}
+              onChange={(event) => onChange({ ...prefs, listenMinutes: Number(event.target.value) })}
+            />
+            <span className="settings-value">{prefs.listenMinutes} min</span>
           </label>
         </div>
       )}

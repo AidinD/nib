@@ -27,7 +27,18 @@ import { Editor } from './Editor'
 import type { RecordingControl } from './Editor'
 import { INBOX_NAME, findInbox, quickTitle } from '@shared/quick-record'
 import type { QuickResult, QuickStart } from '@shared/quick-record'
+import { replayTitle } from '@shared/replay'
 import { lastLanguage } from '../lib/language'
+import { ListenControl } from './ListenControl'
+import {
+  bookmarkListening,
+  listenedSince,
+  listeningState,
+  onListeningChange,
+  setListeningMinutes,
+  startListening,
+  stopListening
+} from '../lib/replay'
 import { NibMark } from './NibMark'
 import { NoteList } from './NoteList'
 import { Splitter } from './Splitter'
@@ -647,7 +658,7 @@ export function App(): React.JSX.Element {
         const noteId = ops.addNote(categoryId, null, title)
         // No language: it is chosen when the recording is transcribed - see
         // lib/language.ts. Labelled with the last one used until then.
-        const started = await control.start(noteId, lastLanguage())
+        const started = await control.start(noteId, lastLanguage(), Number(request.lead) || 0)
         if (!started.ok) {
           // An empty note for a recording that never began is only clutter.
           ops.deleteNote(noteId)
@@ -680,6 +691,161 @@ export function App(): React.JSX.Element {
     // `ops` is rebuilt every render but only ever closes over `mutate`, which is stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded])
+
+  /*
+   * Listening - the buffer of the last minutes, and saving it. See
+   * lib/replay.ts and DECISIONS 2026-12-07.
+   *
+   * A save lands in a new Inbox note titled with the span it covers, and is
+   * transcribed at once. From the Save button the note is opened, the way quick
+   * record opens its note; from Ctrl+Alt+S it is not, because that key is
+   * pressed from inside a call, maybe while typing in another note, and a
+   * window that changes note under the caret loses the sentence being written.
+   */
+  const [saveProgress, setSaveProgress] = useState<number | null>(null)
+  const [listenFlash, setListenFlash] = useState<string | null>(null)
+  const [listenError, setListenError] = useState<string | null>(null)
+  const [confirmStopListening, setConfirmStopListening] = useState(false)
+  const [confirmCloseListening, setConfirmCloseListening] = useState(false)
+  const flashTimer = useRef(0)
+  const flash = useCallback((text: string) => {
+    window.clearTimeout(flashTimer.current)
+    setListenFlash(text)
+    flashTimer.current = window.setTimeout(() => setListenFlash(null), 2500)
+  }, [])
+  const savingListen = useRef(false)
+
+  const listen = useCallback(async (): Promise<void> => {
+    setListenError(null)
+    try {
+      await startListening(prefs.listenMinutes)
+    } catch (error) {
+      setListenError(error instanceof Error ? error.message : String(error))
+    }
+  }, [prefs.listenMinutes])
+
+  useEffect(() => {
+    setListeningMinutes(prefs.listenMinutes)
+  }, [prefs.listenMinutes])
+
+  const askStopListening = useCallback(() => {
+    if (listeningState().seconds > 60) {
+      setConfirmStopListening(true)
+    } else {
+      void stopListening()
+    }
+  }, [])
+
+  const saveListened = useCallback(
+    async (open: boolean): Promise<{ ok: boolean; error?: string }> => {
+      const control = recordingControl.current
+      if (control === null) {
+        return { ok: false, error: 'Nib is still starting.' }
+      }
+      const state = listeningState()
+      if (!state.on) {
+        return { ok: false, error: 'Nib is not listening.' }
+      }
+      if (savingListen.current) {
+        return { ok: false, error: 'Already saving.' }
+      }
+      if (state.seconds < 1) {
+        return { ok: false, error: 'Nothing has been heard yet.' }
+      }
+      savingListen.current = true
+      let noteId: string | null = null
+      window.nib.replay.saving(true)
+      setSaveProgress(0)
+      try {
+        const categoryId = findInbox(quickIndex.current) ?? ops.addCategory(INBOX_NAME)
+        noteId = ops.addNote(categoryId, null, replayTitle(listenedSince(), Date.now()))
+        if (open) {
+          setScope('all')
+          setSearch('')
+          setSelection({ kind: 'category', categoryId })
+          setActiveNoteId(noteId)
+        }
+        const result = await control.saveListening(noteId, lastLanguage(), (fraction) => setSaveProgress(fraction))
+        if (!result.ok) {
+          ops.deleteNote(noteId)
+          setListenError(result.error)
+          return result
+        }
+        flash(`Saved ${Math.max(1, Math.round(result.seconds / 60))} min to ${INBOX_NAME}`)
+        if (result.partial !== undefined) {
+          setListenError(`only part of the buffer could be saved (${Math.round(result.seconds / 60)} min): ${result.partial}`)
+        }
+        return { ok: true }
+      } catch (error) {
+        const why = error instanceof Error ? error.message : String(error)
+        setListenError(`The buffer could not be saved: ${why}`)
+        if (noteId !== null) {
+          ops.deleteNote(noteId)
+        }
+        return { ok: false, error: why }
+      } finally {
+        savingListen.current = false
+        window.nib.replay.saving(false)
+        setSaveProgress(null)
+      }
+    },
+    // `ops` is rebuilt every render but only ever closes over `mutate`, which is stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [flash]
+  )
+
+  const bookmarkNow = useCallback((): { ok: boolean; error?: string } => {
+    if (recordingControl.current?.bookmark() === true) {
+      flash('Bookmark in the recording')
+      return { ok: true }
+    }
+    if (bookmarkListening()) {
+      flash('Bookmarked')
+      return { ok: true }
+    }
+    return { ok: false, error: 'Nothing is listening or recording.' }
+  }, [flash])
+
+  /*
+   * What the main process calls from Ctrl+Alt+S, Ctrl+Alt+B and the quick
+   * prompt's Save, and what it is told whenever listening changes - so the keys
+   * are registered only while they mean something, and the taskbar ring is true.
+   */
+  const saveListenedRef = useRef(saveListened)
+  saveListenedRef.current = saveListened
+  const bookmarkRef = useRef(bookmarkNow)
+  bookmarkRef.current = bookmarkNow
+  useEffect(() => {
+    const api = {
+      save: () => saveListenedRef.current(false),
+      bookmark: () => bookmarkRef.current(),
+      state: () => listeningState(),
+      saving: () => savingListen.current
+    }
+    ;(window as unknown as { __nibReplay?: typeof api }).__nibReplay = api
+    const report = (): void => {
+      const state = listeningState()
+      window.nib.replay.report({
+        listening: state.on,
+        seconds: state.seconds,
+        bookmarks: state.bookmarks,
+        held: state.held
+      })
+    }
+    report()
+    const off = onListeningChange(report)
+    // Not while it is off: nothing to say, and an idle app should stay idle.
+    const timer = window.setInterval(() => {
+      if (listeningState().on) {
+        report()
+      }
+    }, 5000)
+    return () => {
+      off()
+      window.clearInterval(timer)
+      delete (window as unknown as { __nibReplay?: typeof api }).__nibReplay
+    }
+  }, [])
 
   return (
     <div className="app">
@@ -727,6 +893,13 @@ export function App(): React.JSX.Element {
             rather than a label so the discovery and the use are one click apart
             rather than a thing you read and then have to remember.
           */}
+          <ListenControl
+            onStart={() => void listen()}
+            onStop={askStopListening}
+            onSave={() => void saveListened(true)}
+            saving={saveProgress}
+            flash={listenFlash}
+          />
           <button
             type="button"
             className="cmdk-hint"
@@ -750,7 +923,14 @@ export function App(): React.JSX.Element {
             <button
               type="button"
               className="danger"
-              onClick={() => void window.nib.closeWindow()}
+              onClick={() => {
+                // Closing the window ends its page, and the buffer with it.
+                if (listeningState().seconds > 60) {
+                  setConfirmCloseListening(true)
+                } else {
+                  void window.nib.closeWindow()
+                }
+              }}
               title="Close"
             >
               ×
@@ -761,6 +941,38 @@ export function App(): React.JSX.Element {
 
       <UpdateStrip />
       <HotkeyStrip />
+      {listenError !== null && (
+        <div className="update-strip listen-error" role="alert">
+          <span>Listen: {listenError}</span>
+          <button type="button" className="update-later" onClick={() => setListenError(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {confirmCloseListening && (
+        <ConfirmModal
+          title="Close Nib while listening?"
+          message={`Listen holds the last ${Math.max(1, Math.round(listeningState().seconds / 60))} min in memory only, and closing forgets them. Save them first if anything in them matters.`}
+          confirmLabel="Close and forget"
+          onConfirm={() => {
+            setConfirmCloseListening(false)
+            void window.nib.closeWindow()
+          }}
+          onCancel={() => setConfirmCloseListening(false)}
+        />
+      )}
+      {confirmStopListening && (
+        <ConfirmModal
+          title="Stop listening?"
+          message={`The last ${Math.max(1, Math.round(listeningState().seconds / 60))} min are forgotten. Save them first if anything in them matters.`}
+          confirmLabel="Stop and forget"
+          onConfirm={() => {
+            setConfirmStopListening(false)
+            void stopListening()
+          }}
+          onCancel={() => setConfirmStopListening(false)}
+        />
+      )}
 
       <AlertStrip
         index={index}

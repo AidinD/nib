@@ -116,7 +116,12 @@ export function applyRecordingBlocks(root: HTMLElement): void {
      * that stops an unlabelled transcript reading as one speaker.
      */
     const imported = block.dataset.source === 'import'
-    const kind = imported ? 'Imported recording' : 'Recording'
+    // A saved listening buffer is an ordinary recording that says where it came
+    // from, so a block of an hour nobody pressed Record for is not a mystery.
+    const kind = imported ? 'Imported recording' : block.dataset.source === 'listening' ? 'Saved listening' : 'Recording'
+    // Bookmarks, until the transcript exists to show them on its lines.
+    const marks = (block.dataset.bookmarks ?? '').split(',').filter((at) => at.trim().length > 0).length
+    const bookmarked = marks === 0 ? '' : ` · ${marks} ${marks === 1 ? 'bookmark' : 'bookmarks'}`
     const voiceCount = Number(block.dataset.voices ?? '')
     const voices =
       !imported || block.dataset.voices === undefined
@@ -212,14 +217,14 @@ export function applyRecordingBlocks(root: HTMLElement): void {
 
     block.textContent =
       state === 'working'
-        ? `${kind} · ${length} · transcribing…`
+        ? `${kind} · ${length}${bookmarked} · transcribing…`
         : state === 'lost'
           ? // The audio is gone: discarded on purpose, thrown away with its note,
             // or transcribed back when transcribing deleted it. The block stays
             // because it marks where the meeting was, but it no longer offers
             // something it cannot do.
             `${kind} · ${length} · the audio is no longer on disk`
-          : `${kind} · ${length} · `
+          : `${kind} · ${length}${bookmarked} · `
     /*
      * Before transcribing, the language is a switch on the block: the moment it
      * matters is the click that transcribes, so that is where it is chosen.
@@ -2191,7 +2196,8 @@ export function transcriptHtml(
   segments: { start: string; end: string; text: string; speaker?: string; voice?: number }[],
   minutes: number,
   speakers?: { mine: string; theirs: string },
-  voices?: { count: number; names?: Record<string, string> }
+  voices?: { count: number; names?: Record<string, string> },
+  bookmarks: number[] = []
 ): string {
   const escape = (text: string): string =>
     text.replace(/[&<>]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[character] ?? character)
@@ -2222,10 +2228,32 @@ export function transcriptHtml(
       ? `<span data-speaker="unknown">?</span> `
       : `<span data-speaker="v${voice}">${escape(voiceName(voice))}</span> `
 
+  /*
+   * The lines a bookmark points at - Ctrl+Alt+B, pressed while it was being said.
+   * The line being spoken at that second, which is the last one to have started
+   * by then: a bookmark is pressed during or just after the thing worth keeping,
+   * never before it. A bookmark before the first line marks the first line.
+   */
+  const spoken = segments.filter((segment) => segment.text.length > 0)
+  const startOf = (stamp: string): number =>
+    stamp.split(':').map(Number).reduce((total, part) => total * 60 + (Number.isFinite(part) ? part : 0), 0)
+  const marked = new Set<number>()
+  for (const at of bookmarks) {
+    let line = 0
+    spoken.forEach((segment, index) => {
+      if (startOf(segment.start) <= at) {
+        line = index
+      }
+    })
+    if (spoken.length > 0) {
+      marked.add(line)
+    }
+  }
+  const open = (index: number): string => (marked.has(index) ? '<p data-bookmark="1">' : '<p>')
+
   let previous: string | null = null
-  const lines = segments
-    .filter((segment) => segment.text.length > 0)
-    .map((segment) => {
+  const lines = spoken
+    .map((segment, index) => {
       if (labelled) {
         /*
          * A call labelled by voice has both kinds on its lines: the owner's as
@@ -2236,12 +2264,12 @@ export function transcriptHtml(
         const key = segment.voice !== undefined ? `v${segment.voice}` : bySide ? `s${segment.speaker}` : '?'
         const turn = key !== previous ? (bySide ? named(segment.speaker as string) : voiced(segment.voice)) : ''
         previous = key
-        return `<p><em>${segment.start.replace(/^00:/, '')}</em> ${turn}${escape(segment.text)}</p>`
+        return `${open(index)}<em>${segment.start.replace(/^00:/, '')}</em> ${turn}${escape(segment.text)}</p>`
       }
       const speaker = segment.speaker
       const turn = speaker !== undefined && speaker !== previous ? named(speaker) : ''
       previous = speaker ?? previous
-      return `<p><em>${segment.start.replace(/^00:/, '')}</em> ${turn}${escape(segment.text)}</p>`
+      return `${open(index)}<em>${segment.start.replace(/^00:/, '')}</em> ${turn}${escape(segment.text)}</p>`
     })
     .join('')
 
@@ -2267,6 +2295,7 @@ export function transcriptHtml(
     // because a class does not survive the sanitiser and this has to still be
     // there after a reload.
     `<summary>Transkript · ${minutes} min · ${segments.length} avsnitt${legend}` +
+    (marked.size > 0 ? ` · ${marked.size} ${marked.size === 1 ? 'bokmärke' : 'bokmärken'}` : '') +
     `<span data-drop="transcript" title="Ta bort transkriptet">×</span></summary>` +
     (lines.length > 0 ? lines : '<p><em>Ingenting hördes.</em></p>') +
     `</details>`

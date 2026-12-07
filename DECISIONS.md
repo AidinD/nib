@@ -3,6 +3,157 @@
 Newest first.
 Each entry records the decision, what else was considered, and why the choice was made.
 
+## 2026-12-07 - Listen: the last hour kept in memory, saved after the fact
+
+**The ask.** The owner, in a call with Nib open and no recording started: "Efter
+mötet inser jag att något viktigt sades och jag vill ha det i deras ord. Hur får
+jag tag i det?" And, on the design: "vad händer om jag faktiskt vill spela in
+något aktivt i nib? är den upptagen? blir det 2 inspelningar?"
+
+**Measured first**, on this machine (i5-9600K, 6 cores; RTX 3070), before
+anything was built:
+
+1. **Did the capture open the devices per recording?** Yes. `startRecording`
+   called `getUserMedia` and `getDisplayMedia` itself, and the record panel's
+   level check opened its own pair, closed it, and the recording opened them
+   again. Nothing could be shared.
+2. **How long does an hour take to transcribe?** A 60-minute two-channel call
+   made with Windows' TTS voices (scratch, never committed): whisper alone,
+   182 s with the English model and 485 s with the Swedish one (KBLab large,
+   q5_0, on the GPU). The voice labelling for a two-channel call comes after it,
+   on the CPU, and is the larger part: the whole pipeline in the app, as a save
+   runs it, took 1085 s for the English hour (one run), so about 15 minutes of
+   labelling after 3 of whisper, with every line of the hour on the right side.
+   A Swedish hour should be about 23 minutes; that sum was not run. Either way
+   Nib stays usable while it runs - it is the same background transcription a
+   recording gets.
+3. **What does an hour cost in memory?** Encoded as two mono Opus streams at
+   24 kbit/s through WebCodecs in Electron's own renderer: 18.2 MB for the hour
+   (9.3 and 8.9 MB a channel), against 230 MB as the 16-bit samples a recording
+   writes. Encoding the hour took 95 s of one core, so live it is about 2.6%.
+   Decoding it back took 21 s.
+
+None of the three made the design unworkable, so it was built as agreed.
+
+**Decided.**
+
+- **One capture** (`lib/capture.ts`). The microphone and the computer's sound
+  are opened by whichever user comes first - the level check, a recording, or
+  Listen - and closed when the last one lets go. Every user gets the same
+  chunks in the same call. Starting a recording from the record panel no longer
+  closes and reopens the devices either: the recording takes its share before
+  the level check lets go of its own.
+- **Listen is a button in the header**, off until pressed. On, it is a strip -
+  a ring, how much is held, the bookmarks, Save, Stop - and a ring over the
+  taskbar button (a recording keeps its filled dot, and wins when both are on).
+- **The buffer** (`lib/replay.ts`, `lib/replay-store.ts`) keeps the last N
+  minutes, 60 by default and 5 to 180 in Settings, as Opus packets sealed into
+  ten-second blocks. Never written to disk until saved. Two mono streams rather
+  than one stereo: at speech bitrates a stereo encoder may code the channels
+  jointly, and the two channels being apart is what labels a call by voice.
+  Checked after the round trip: two tones 9.5 dB apart came back 9.5 dB apart.
+- **No transcription while listening.** Only on save.
+- **Save** (the strip's button, Ctrl+Alt+S, or the Ctrl+Alt+, prompt) takes
+  everything held out of the buffer in one tick - the buffer goes on listening
+  from empty - decodes it into an ordinary two-channel recording file, files it
+  in a new Inbox note titled with the span it covers (`2026-12-07 13:18–14:05`),
+  and transcribes it at once, with the call labelling of any two-channel
+  recording. The audio stays on the block. From the button the note is opened,
+  as quick record opens its note; from the hotkey it is not, because that key is
+  pressed from inside a call, maybe while typing elsewhere, and a note changing
+  under the caret loses the sentence. A save of a note that is not open is
+  transcribed anyway, and the words are written into its file
+  (`transcribeBlock` takes an owner now, for exactly this).
+- **A recording while listening** is the same capture that stops forgetting. In
+  the one tick it starts, the buffer stops taking audio and the recording starts
+  to: no chunk is in both and none is in neither. The record panel and the quick
+  prompt offer where to start from while listening - now, 2, 5 or 15 minutes
+  back, or all of it - and the recording then begins with that much of the
+  buffer, decoded into the file before the live audio, which waits for it. What
+  is older stays in the buffer; the buffer takes audio again when the recording
+  stops. "Now" is the default: the buffer may also hold the conversation before
+  this one.
+- **Bookmarks** (Ctrl+Alt+B) - while listening, or during any recording. Two
+  presses in the same second are one. Carried into the saved or the reaching-
+  back recording at their second in the file, shown on the block as a count
+  until it is transcribed, and in the transcript as an amber bar on the line
+  that was being said when it was pressed (the last line to have started by
+  then), with a count in the transcript's summary line. Forgotten with the
+  audio they were in.
+- **The keys are registered only while they mean something**: Ctrl+Alt+S while
+  listening, Ctrl+Alt+B while listening or recording. Both are free on a Swedish
+  keyboard's AltGr (E and M are not). A key another program holds is said on the
+  strip's tooltip with a "!".
+- **Stop asks first** when more than a minute is held, and so does the window's
+  close button: both forget it. Save does not ask; nothing is lost by it. A
+  shorter length in Settings applies from the next Listen, so a slider dragged
+  past 5 on its way to 30 does not forget 55 minutes on the way.
+- **A recording's lead goes to a side file**, `<recording>.lead`, and is joined
+  in front of the live audio when the recording stops. The first version held
+  the live chunks in memory until the lead was decoded - an hour of lead is
+  about 20 s of decoding, and a crash in that window would have lost the live
+  audio too. Now the live audio goes to disk from its first chunk, as any
+  recording's does. Stray `.lead` and `.joining` files are swept at start.
+- **Decoding a saved hour yields through a MessageChannel, not a timer.** A
+  minimised or hidden window throttles timers to one a second, and a save
+  from the hotkey is pressed exactly when Nib is not in front; the decode of an
+  hour would have taken hours. Checked: a save with the window minimised.
+- **Closing Nib waits for a save in progress** (up to two minutes) as it waits
+  for a recording to stop, so a save from the hotkey followed by a quit does not
+  leave half a file.
+- **The capture follows the default devices.** It can live all day now, so a
+  headset plugged in at lunch must be picked up and one unplugged must not leave
+  a silent channel. A change of the Windows default input or output, or a source
+  that ends on its own, opens that side again on the current default into the
+  same audio graph: the buffer and any recording carry on, and the samples
+  switch between two chunks. Only a reopening that fails is said on the strip.
+- **A saved buffer is titled by the wall clock** of the audio it holds, not by
+  "now minus its length": a recording that held the buffer in the middle would
+  otherwise make the span start too late. The buffer keeps a wall-clock anchor
+  each time it takes audio again.
+- **A save that fails part-way keeps what was decoded**, says so, and is still
+  transcribed; a save that produced less than a second is removed with its note.
+- A saved buffer is not offered the call-end summary prompt a recording gets:
+  it is not the end of anything.
+- Known: a saved buffer that spans a recording joins the audio before it and
+  after it with no mark at the seam - the recording itself has that stretch.
+
+**Rejected.** A second recorder beside the existing one - two openings of the
+same devices, two clocks, and a recording that is not "the buffer, kept". Live
+transcription while listening - a machine doing speech recognition all day for
+the one sentence that matters. Holding the buffer as samples - 230 MB an hour.
+Keeping the saved minutes in the buffer as well - the next save would transcribe
+them again.
+
+**Verified.** `test/replay.test.mjs`: what is held and forgotten, the cut a
+reaching-back recording makes and that the timeline stays gapless, where a
+bookmark lands, the 48-to-16 kHz decimation across chunks, the transcript's
+marked line. `test/e2e/listen.steps.mjs`, in the built app with generated tones
+for the two captures: Listen on; a bookmark; a recording started from the
+Ctrl+Alt+, prompt with "all" chosen, while listening - the devices opened once
+for both, the buffer held, the file 16 s for 10 s held plus 5 recorded, both
+bookmarks at their seconds; after the stop a hotkey save of only the 6 s since,
+without changing the note on screen; the saved file 16 kHz two-channel with the
+microphone's tone on the left and the call's on the right at their levels;
+transcribed though its note was not open; a change of the default microphone
+and a loopback that ended, each opened again once, with the old device let go
+and the buffer then holding the new tones; a hotkey save with the window
+minimised, done in under two seconds; Save from the button opening the note;
+Stop closing the devices. With `NIB_E2E_CALL` it also plays the TTS call from
+`scripts/make-call-fixture.mjs` through both captures, listens to it, saves, and
+reads the transcript: the call's words, the bookmark on the owner's line that was
+being spoken, and the owner as "Jag" with the far side's two voices as two
+speakers.
+
+**Not verified.** A real call through a real microphone and loopback. The
+physical key presses: the e2e scripts call what the keys call, and the
+registration is real and logged. Listening for hours (the memory is measured for
+an hour; the bound is the setting). A real device change: the test changes what
+Chromium would report and checks that the capture follows; whether Windows'
+loopback capture already follows a new default output on its own, and whether a
+real unplug fires the events the test fakes, is not known. A save while another
+recording is being transcribed runs two whisper processes on the GPU at once.
+
 ## 2026-12-02 - A call's voices are put on a side one by one, and a fallback says so on the block
 
 **What the first real call showed.** On a 26-minute two-person call, 0.24.22's voice

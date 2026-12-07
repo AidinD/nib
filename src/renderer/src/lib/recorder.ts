@@ -31,6 +31,14 @@
  * one recording of a conversation that cannot be made again, and a transcript is
  * worth more than a label on it.
  *
+ * ## The devices are not opened here
+ *
+ * Since 0.25 the microphone and the computer's sound are opened once, by
+ * capture.ts, and shared with the level check and the listening buffer
+ * (replay.ts). A recording is a sink on that capture. Started while the buffer
+ * listens, it takes the audio from the very next chunk, and can begin with the
+ * buffer's last minutes - see `startRecording`.
+ *
  * `ScriptProcessorNode` is deprecated and used anyway. Its replacement needs a
  * separate module loaded by URL, which fights the bundler for no gain here, and
  * the samples have to reach the main process every few hundred milliseconds
@@ -41,29 +49,21 @@
 
 import { chunkStats, MicWatch } from './mic-health'
 import type { MicProblem } from './mic-health'
+import { acquire, addSink, CHANNELS, deviceNames, levels, release, removeSink, SAMPLE_RATE } from './capture'
+import type { Levels } from './capture'
+import { decodeStore, holdForRecording, listeningState, resumeAfterRecording } from './replay'
+import { interleave, RATE } from './replay-store'
 
-/** What whisper resamples everything to, so there is no point capturing more. */
-const SAMPLE_RATE = 16000
-
-/** ~250ms at 16kHz. Small enough that a crash costs a quarter of a second. */
-const CHUNK_SAMPLES = 4096
-
-/** You on the left, them on the right - and whisper reads left as speaker 0. */
-const MIC_CHANNEL = 0
-const SYSTEM_CHANNEL = 1
-const CHANNELS = 2
-
-export interface Levels {
-  /** 0..1, how loud each side is right now - the self-test before you start. */
-  mic: number
-  system: number
-}
+export type { Levels } from './capture'
 
 export interface Recorder {
   /** Where the file is being written, for deleting it after transcription. */
   path: string
   levels: () => Levels
-  /** Seconds captured so far, from the samples themselves rather than a clock. */
+  /**
+   * Seconds into the file so far, from the samples themselves rather than a
+   * clock - the buffer's minutes it began with included.
+   */
   seconds: () => number
   /**
    * The device the left channel comes from, as the system names it.
@@ -74,34 +74,25 @@ export interface Recorder {
   microphone: string
   /** What is wrong with the microphone channel right now, or null. See mic-health.ts. */
   micProblem: () => MicProblem | null
+  /** A bookmark at this moment of the recording - Ctrl+Alt+B. */
+  bookmark: () => void
+  /** Every bookmark so far, in seconds into the file. */
+  bookmarks: () => number[]
+  /** Seconds the recording began with from the listening buffer. Zero without one. */
+  lead: () => number
   stop: () => Promise<{ path: string; seconds: number; bytes: number } | null>
 }
 
 /**
- * Peak deviation from silence in a buffer, 0..1.
- *
- * The scratch buffer is typed as backed by a plain ArrayBuffer, not the wider
- * `ArrayBufferLike`: `getByteTimeDomainData` will not accept a view that might
- * sit on a SharedArrayBuffer, and the default inference is the wider one.
- */
-function peak(analyser: AnalyserNode, scratch: Uint8Array<ArrayBuffer>): number {
-  analyser.getByteTimeDomainData(scratch)
-  let loudest = 0
-  for (const value of scratch) {
-    const distance = Math.abs(value - 128)
-    if (distance > loudest) {
-      loudest = distance
-    }
-  }
-  return Math.min(1, loudest / 128)
-}
-
-/**
- * Open both streams without recording, so the levels can be watched.
+ * Watch the levels without recording, so the wrong device can be noticed.
  *
  * The five seconds before a meeting are the only chance to notice that the wrong
  * device is selected. Afterwards it is forty-five minutes of silence, and there
  * is no way to get the conversation back.
+ *
+ * A share of the one capture (capture.ts): when the buffer is already
+ * listening, this opens nothing, and a recording started from here keeps the
+ * very same sources rather than closing and opening them again.
  */
 export async function openSelfTest(): Promise<{
   levels: () => Levels
@@ -109,133 +100,122 @@ export async function openSelfTest(): Promise<{
   microphone: string
   system: string
 }> {
-  const mic = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
-  })
-  const system = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: false })
-
-  const context = new AudioContext({ sampleRate: SAMPLE_RATE })
-  const listen = (stream: MediaStream): AnalyserNode => {
-    const analyser = context.createAnalyser()
-    analyser.fftSize = 512
-    context.createMediaStreamSource(stream).connect(analyser)
-    return analyser
-  }
-  const micNode = listen(mic)
-  const systemNode = listen(system)
-  const scratch = new Uint8Array(new ArrayBuffer(micNode.fftSize))
-
+  await acquire('meter')
+  const names = deviceNames()
   return {
-    microphone: mic.getAudioTracks()[0]?.label ?? '',
-    system: system.getAudioTracks()[0]?.label ?? '',
-    levels: () => ({ mic: peak(micNode, scratch), system: peak(systemNode, scratch) }),
-    close: async () => {
-      mic.getTracks().forEach((track) => track.stop())
-      system.getTracks().forEach((track) => track.stop())
-      await context.close()
-    }
+    microphone: names.microphone,
+    system: names.system,
+    levels,
+    close: () => release('meter')
   }
 }
 
-/** One float sample as 16-bit PCM, clamped rather than allowed to wrap.
- *  A stream that exceeds 1.0 wraps into loud noise, which is the one artefact a
- *  transcript cannot survive. */
-function pcm16(value: number): number {
-  const bounded = Math.max(-1, Math.min(1, value))
-  return bounded < 0 ? bounded * 0x8000 : bounded * 0x7fff
-}
-
-/** Start capturing into the note's own file. */
-export async function startRecording(noteId: string): Promise<Recorder> {
-  const mic = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
-  })
-  let system: MediaStream
-  try {
-    system = await navigator.mediaDevices.getDisplayMedia({ audio: true, video: false })
-  } catch (error) {
-    mic.getTracks().forEach((track) => track.stop())
-    throw error
-  }
+/**
+ * Start capturing into the note's own file.
+ *
+ * `leadSeconds` reaches back into the listening buffer: the recording begins
+ * with that much of what the buffer holds, so a press made late loses nothing.
+ * Ignored when nothing is listening.
+ */
+export async function startRecording(noteId: string, leadSeconds = 0): Promise<Recorder> {
+  await acquire('record')
+  // Whether there is a lead to write: the buffer is listening, and taking audio.
+  const reaching = leadSeconds > 0 && listeningState().on && !listeningState().held
   let path: string
   try {
-    path = await window.nib.startRecording(noteId, CHANNELS)
+    path = await window.nib.startRecording(noteId, CHANNELS, reaching)
   } catch (error) {
     // Refused - already recording, or the folder could not be written. The
     // devices were opened for nothing; left open, the microphone stays in use
     // (and says so in the tray) until the window goes.
-    mic.getTracks().forEach((track) => track.stop())
-    system.getTracks().forEach((track) => track.stop())
+    await release('record')
     throw error
   }
 
-  const context = new AudioContext({ sampleRate: SAMPLE_RATE })
-  /*
-   * A merger rather than a gain node, which is the whole change.
-   *
-   * Each of its inputs is one channel and is down-mixed to mono on the way in -
-   * which matters, because the system capture can arrive already in stereo and
-   * would otherwise decide the layout for us.
-   */
-  const merger = context.createChannelMerger(CHANNELS)
-
-  const attach = (stream: MediaStream, channel: number): AnalyserNode => {
-    const source = context.createMediaStreamSource(stream)
-    const analyser = context.createAnalyser()
-    analyser.fftSize = 512
-    source.connect(analyser)
-    source.connect(merger, 0, channel)
-    return analyser
-  }
-  // Left is you and right is them, and that order is load-bearing: whisper
-  // reports the left channel as speaker 0, and the transcript names them from
-  // that. Swapping these two lines swaps every label in every meeting.
-  const micNode = attach(mic, MIC_CHANNEL)
-  const systemNode = attach(system, SYSTEM_CHANNEL)
-  const scratch = new Uint8Array(new ArrayBuffer(micNode.fftSize))
-
-  const processor = context.createScriptProcessor(CHUNK_SAMPLES, CHANNELS, CHANNELS)
   let samples = 0
+  let leadFrames = 0
+  const marks: number[] = []
   // Judged from the very samples being written, so the warning is about what is
   // in the file rather than about a meter that could disagree with it.
   const watch = new MicWatch()
-  processor.onaudioprocess = (event) => {
-    const left = event.inputBuffer.getChannelData(MIC_CHANNEL)
-    const right = event.inputBuffer.getChannelData(SYSTEM_CHANNEL)
+
+  /*
+   * The seam. In this one tick the buffer stops taking audio and the recording
+   * starts to: the chunk after this is the recording's and not the buffer's,
+   * and the chunk before it was the buffer's and is in the lead if one was
+   * asked for. Nothing between them, nothing in both.
+   *
+   * The live audio goes to disk at once, as it always has. The lead is decoded
+   * beside it into a file of its own, and the main process joins the two when
+   * the recording stops (recordings.ts) - so nothing live waits in memory for
+   * the lead, and a crash part-way costs the lead and not the meeting.
+   */
+  const tail = holdForRecording(reaching ? leadSeconds : 0)
+  const sink = (left: Float32Array, right: Float32Array): void => {
     watch.push(chunkStats(left, right))
-    // Interleaved, which is what a WAV holds: L R L R rather than one channel
-    // after the other.
-    const frames = new Int16Array(left.length * CHANNELS)
-    for (let i = 0; i < left.length; i++) {
-      frames[i * 2] = pcm16(left[i])
-      frames[i * 2 + 1] = pcm16(right[i])
-    }
+    const frames = interleave(left, right)
     // Frames, not samples - so `seconds` stays a length in time whatever the
     // channel count is.
     samples += left.length
     window.nib.sendChunk(new Uint8Array(frames.buffer))
   }
-  merger.connect(processor)
-  // A destination the processor can run into. Zero gain, so nothing is played
-  // back - a recording that echoes itself into the room is its own feedback loop.
-  const silence = context.createGain()
-  silence.gain.value = 0
-  processor.connect(silence)
-  silence.connect(context.destination)
+  addSink(sink)
+
+  const leading: Promise<void> =
+    tail === null || !reaching
+      ? Promise.resolve()
+      : (async () => {
+          let sent = 0
+          try {
+            const lead = await tail
+            // Counted ahead of the decoding, so a screenshot pasted meanwhile
+            // already gets its second in the finished file.
+            leadFrames = Math.max(0, lead.cursor - lead.start())
+            for (const at of lead.bookmarkSeconds()) {
+              marks.push(at)
+            }
+            if (leadFrames > 0) {
+              await decodeStore(lead, (frames) => {
+                sent += frames.length / CHANNELS
+                window.nib.sendLead(new Uint8Array(frames.buffer, frames.byteOffset, frames.byteLength))
+              })
+            }
+            leadFrames = sent
+          } catch (error) {
+            // The live recording matters more than its lead: it goes on with
+            // as much of the lead as was written.
+            console.error('[nib] the buffer could not be written into the recording', error)
+            leadFrames = sent
+          }
+        })()
+
+  const seconds = (): number => Math.round((leadFrames + samples) / SAMPLE_RATE)
 
   return {
     path,
-    levels: () => ({ mic: peak(micNode, scratch), system: peak(systemNode, scratch) }),
-    seconds: () => Math.round(samples / SAMPLE_RATE),
-    microphone: mic.getAudioTracks()[0]?.label ?? '',
+    levels,
+    seconds,
+    microphone: deviceNames().microphone,
     micProblem: () => watch.problem(),
+    bookmark: () => {
+      const at = seconds()
+      if (marks.length === 0 || at - marks[marks.length - 1] >= 1) {
+        marks.push(at)
+      }
+    },
+    bookmarks: () => [...marks],
+    lead: () => Math.round(leadFrames / RATE),
     stop: async () => {
-      processor.disconnect()
-      processor.onaudioprocess = null
-      mic.getTracks().forEach((track) => track.stop())
-      system.getTracks().forEach((track) => track.stop())
-      await context.close()
-      return window.nib.stopRecording()
+      removeSink(sink)
+      // The buffer takes audio again from the next chunk - once its own last
+      // minutes have been taken out of it, which is a matter of milliseconds.
+      await tail?.catch(() => undefined)
+      resumeAfterRecording()
+      // The lead has to be in the file before the file is closed.
+      await leading
+      const done = await window.nib.stopRecording()
+      await release('record')
+      return done
     }
   }
 }

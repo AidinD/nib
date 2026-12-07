@@ -444,6 +444,32 @@ Every requirement on the original list is now built. What is left is smaller:
     About a day of work across keel and Nib. Worth it only if the stray lines
     bother him in use.
 
+12. **Listen (0.25.0) - the last hour kept in memory, saved after the fact.**
+    Built and checked with generated audio and a TTS call only; see DECISIONS
+    2026-12-07 for what was measured first (an hour is 18 MB in memory; a saved
+    English hour took 18 minutes to transcribe and label, a Swedish one should
+    take about 23). What
+    the first real use should answer:
+    - **A real call, saved afterwards.** Listen on before a call, Ctrl+Alt+S
+      after it. Fixed means: the Inbox note's transcript has the call in it,
+      "Jag" on his lines and the far side as before, and a search for a phrase
+      that was said finds the note.
+    - **A bookmark pressed with the physical Ctrl+Alt+B** during a call - the
+      e2e scripts only call what the key calls. The strip should say
+      "Bookmarked", and the saved transcript's amber line should be the one
+      being said at that moment, or the one just before.
+    - **A recording started late** with "5 min back" from the Ctrl+Alt+, prompt:
+      the file should begin five minutes before the press, with no jump at the
+      seam.
+    - **A headset plugged in or out while listening.** The strip should not
+      complain, and the saved audio should carry on on the new device.
+    - **A whole day listening.** Memory should stay near 0.3 MB a minute of the
+      setting, and the machine should not notice the encoding (about 2.6% of a
+      core, measured offline).
+    Not built: a warning before the buffer forgets something bookmarked; saving
+    only part of what is held (the transcript is searched instead); and keeping
+    the buffer across a restart - it is in memory only, on purpose.
+
 Everything else in the first version's scope is done: the three panes, the
 sidebar, the editor, persistence, inline images, sticky windows, drag and drop,
 and the mock's three adjustable settings. Sticky windows now also come back on

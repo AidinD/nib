@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { INBOX_NAME, QUICK_KEY_LABEL } from '@shared/quick-record'
 import type { QuickState } from '@shared/quick-record'
+import { SAVE_KEY_LABEL } from '@shared/replay'
+import { LeadChoice } from '../app/LeadChoice'
 
 /*
  * The Ctrl+Alt+, prompt - its own small window, over whatever is on screen.
@@ -22,6 +24,8 @@ export function QuickRecord(): React.JSX.Element {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** Seconds back into the listening buffer - only offered while it listens. */
+  const [lead, setLead] = useState(0)
   const input = useRef<HTMLInputElement | null>(null)
   const panel = useRef<HTMLDivElement | null>(null)
 
@@ -32,6 +36,7 @@ export function QuickRecord(): React.JSX.Element {
       // last time's meeting.
       setState(next)
       setName('')
+      setLead(0)
       setBusy(false)
       setError(null)
       window.setTimeout(() => (next.recording === null ? input.current : panel.current)?.focus(), 0)
@@ -56,7 +61,7 @@ export function QuickRecord(): React.JSX.Element {
     }
     setBusy(true)
     setError(null)
-    const result = await window.nib.quick.start({ name })
+    const result = await window.nib.quick.start({ name, lead })
     if (!result.ok) {
       setError(result.error)
     }
@@ -101,6 +106,27 @@ export function QuickRecord(): React.JSX.Element {
             onChange={(event) => setName(event.target.value)}
             autoFocus
           />
+          {/*
+            While listening, the recording can begin minutes back - the buffer's
+            minutes become its start - and the buffer itself can be saved from
+            here, which is the same as Ctrl+Alt+S.
+          */}
+          {state?.listening != null && (
+            <>
+              <LeadChoice seconds={state.listening.seconds} value={lead} onChange={setLead} />
+              <div className="quick-actions">
+                <button
+                  type="button"
+                  className="quick-save"
+                  disabled={busy || state.listening.seconds < 1}
+                  onClick={() => void window.nib.quick.save()}
+                >
+                  Save the last {Math.max(1, Math.round(state.listening.seconds / 60))} min
+                </button>
+                <span className="quick-hint">or {SAVE_KEY_LABEL}, from anywhere</span>
+              </div>
+            </>
+          )}
           <p className="quick-hint">
             {busy ? 'Starting…' : `Enter records into a new note in ${INBOX_NAME}. Esc closes.`}
           </p>

@@ -64,6 +64,11 @@ export function quickTitle(typed: string, now: number = Date.now()): string {
 /** What the prompt is asked to do. */
 export interface QuickStart {
   name: string
+  /**
+   * Seconds of the listening buffer the recording begins with - see
+   * renderer/src/lib/replay.ts. Zero, or absent, starts it now.
+   */
+  lead?: number
 }
 
 /** What the main window answers. */
@@ -75,4 +80,6 @@ export interface QuickState {
   recording: { title: string; seconds: number } | null
   /** Whether the hotkey itself is registered - false means somebody else has it. */
   registered: boolean
+  /** The listening buffer, when it is on: how much it holds. */
+  listening?: { seconds: number; bookmarks: number } | null
 }

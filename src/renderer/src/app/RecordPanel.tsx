@@ -5,6 +5,8 @@ import type { MicProblem } from '../lib/mic-health'
 import type { Levels, Recorder } from '../lib/recorder'
 import { lastLanguage } from '../lib/language'
 import type { Language } from '../lib/language'
+import { listeningState } from '../lib/replay'
+import { LeadChoice } from './LeadChoice'
 
 /*
  * Starting a recording, and watching it run.
@@ -49,6 +51,8 @@ export function RecordPanel({ noteId, onStarted, onClose }: RecordPanelProps): R
   const [devices, setDevices] = useState<{ microphone: string; system: string } | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
+  /** How far back into the listening buffer the recording reaches - see replay.ts. */
+  const [lead, setLead] = useState(0)
   const test = useRef<Awaited<ReturnType<typeof openSelfTest>> | null>(null)
   /*
    * Whether each side has EVER been heard, not whether it is loud right now.
@@ -91,11 +95,12 @@ export function RecordPanel({ noteId, onStarted, onClose }: RecordPanelProps): R
   const start = async (): Promise<void> => {
     setStarting(true)
     try {
-      // The self-test's streams are closed first: two open captures of the same
-      // device is a way to end up recording one of them and metering the other.
+      // The recording takes its share of the capture BEFORE the level check
+      // lets go of its own, so the devices stay open across the press and the
+      // recording is the very capture the meters were showing (capture.ts).
+      const recorder = await startRecording(noteId, lead)
       await test.current?.close()
       test.current = null
-      const recorder = await startRecording(noteId)
       // No language asked for here: it is chosen on the block, when the
       // recording is transcribed - see lib/language.ts. Labelled with the last
       // one used until then.
@@ -130,6 +135,9 @@ export function RecordPanel({ noteId, onStarted, onClose }: RecordPanelProps): R
             Both meters should move before you start. The far side of a call comes
             through “Them”.
           </p>
+          {listeningState().on && (
+            <LeadChoice seconds={listeningState().seconds} value={lead} onChange={setLead} />
+          )}
         </>
       )}
 
@@ -162,6 +170,7 @@ export function RecordingBar({
   onStop: () => void
 }): React.JSX.Element {
   const [seconds, setSeconds] = useState(0)
+  const [marks, setMarks] = useState(0)
   const [levels, setLevels] = useState<Levels>({ mic: 0, system: 0 })
   const [problem, setProblem] = useState<MicProblem | null>(null)
   /**
@@ -173,6 +182,7 @@ export function RecordingBar({
   useEffect(() => {
     const timer = window.setInterval(() => {
       setSeconds(recorder.seconds())
+      setMarks(recorder.bookmarks().length)
       setLevels(recorder.levels())
       const now = recorder.micProblem()
       setProblem(now)
@@ -214,6 +224,11 @@ export function RecordingBar({
       >
         Mark
       </button>
+      {marks > 0 && (
+        <span className="recording-bookmarks" title="Bookmarks in this recording (Ctrl+Alt+B)">
+          {marks} {marks === 1 ? 'bookmark' : 'bookmarks'}
+        </span>
+      )}
       <button type="button" className="recording-stop" onClick={onStop}>
         Stop
       </button>

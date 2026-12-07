@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { DrawingDoc, NibIndex, NoteDoc } from '../shared/types'
 import type { QuickResult, QuickStart, QuickState } from '../shared/quick-record'
+import type { ReplayKeys, ReplayReport } from '../shared/replay'
 
 /**
  * The whole surface the renderer gets. Everything that touches disk happens in
@@ -62,9 +63,11 @@ const api = {
    * the length of a meeting, and waiting for an answer that carries no
    * information would put an IPC round trip in the capture path.
    */
-  startRecording: (noteId: string, channels: number): Promise<string> =>
-    ipcRenderer.invoke('recording:start', noteId, channels),
+  startRecording: (noteId: string, channels: number, withLead = false): Promise<string> =>
+    ipcRenderer.invoke('recording:start', noteId, channels, withLead),
   sendChunk: (chunk: Uint8Array): void => ipcRenderer.send('recording:chunk', chunk),
+  // The listening buffer's minutes a recording begins with - see recorder.ts.
+  sendLead: (chunk: Uint8Array): void => ipcRenderer.send('recording:lead', chunk),
   stopRecording: (): Promise<{ path: string; seconds: number; bytes: number } | null> =>
     ipcRenderer.invoke('recording:stop'),
   deleteRecording: (path: string): Promise<void> =>
@@ -254,8 +257,35 @@ const api = {
         ipcRenderer.removeListener('quick:reset', listener)
       }
     },
+    /** Save the listening buffer - the prompt's button while it listens. */
+    save: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('quick:save'),
     /** What the key would do, for the e2e scripts - only answers under NIB_E2E. */
     e2ePress: (): Promise<void> => ipcRenderer.invoke('e2e:quick-hotkey')
+  },
+
+  /*
+   * Listening - the buffer of the last minutes. See renderer/src/lib/replay.ts
+   * and src/main/replay.ts. The buffer lives in the main window's page; these
+   * tell the main process what it is doing, and write a saved buffer to disk as
+   * an ordinary recording file.
+   */
+  replay: {
+    report: (report: ReplayReport): void => ipcRenderer.send('replay:report', report),
+    saving: (saving: boolean): void => ipcRenderer.send('replay:saving', saving),
+    keys: (): Promise<ReplayKeys> => ipcRenderer.invoke('replay:keys'),
+    onKeys: (handler: (keys: ReplayKeys) => void): (() => void) => {
+      const listener = (_event: unknown, keys: ReplayKeys): void => handler(keys)
+      ipcRenderer.on('replay:keys', listener)
+      return () => {
+        ipcRenderer.removeListener('replay:keys', listener)
+      }
+    },
+    open: (noteId: string): Promise<string> => ipcRenderer.invoke('replay:open', noteId),
+    chunk: (path: string, chunk: Uint8Array): void => ipcRenderer.send('replay:chunk', path, chunk),
+    close: (path: string): Promise<{ path: string; seconds: number; bytes: number } | null> =>
+      ipcRenderer.invoke('replay:close', path),
+    /** A key press, for the e2e scripts - only answers under NIB_E2E. */
+    e2ePress: (which: 'save' | 'bookmark'): Promise<void> => ipcRenderer.invoke('e2e:replay-hotkey', which)
   }
 }
 

@@ -4797,3 +4797,149 @@ body.is-quick-window {
   font-size: 11.5px;
   color: var(--danger);
 }
+
+/*
+ * Listen - the buffer of the last minutes, in the header (ListenControl.tsx).
+ *
+ * Off, it is a button as quiet as the Ctrl+K hint beside it. On, it is a strip
+ * in the accent with a ring rather than the recording's pulsing red dot: it is
+ * on, and it is not writing anything. The ring is the same shape the taskbar
+ * shows (main/quick.ts). Held while a recording runs, it dims - the recording
+ * bar is then the thing that is live.
+ */
+.listen-start {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.listen-start:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.listen-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.listen-strip.is-held {
+  border-color: var(--border);
+  color: var(--text-dim);
+}
+
+.listen-ring {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+}
+
+.listen-strip.is-held .listen-ring {
+  border-color: var(--text-dim);
+}
+
+.listen-label {
+  font-variant-numeric: tabular-nums;
+}
+
+.listen-marks {
+  color: var(--text-dim);
+}
+
+.listen-warn {
+  color: var(--alert);
+  font-weight: 600;
+}
+
+.listen-strip button {
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.listen-strip button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.listen-strip button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.listen-strip .listen-save {
+  border-color: var(--accent);
+}
+
+/* Where a recording starts while listening: now, or minutes back (LeadChoice.tsx). */
+.lead-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 2px;
+  font-size: 11.5px;
+}
+
+.lead-choice-label {
+  color: var(--text-dim);
+  margin-right: 2px;
+}
+
+.lead-chip {
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+
+.lead-chip:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.lead-chip.is-selected {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.quick-actions .quick-save {
+  border-color: var(--accent);
+}
+
+.recording-bookmarks {
+  color: var(--text-dim);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+/*
+ * A transcript line a bookmark points at - Ctrl+Alt+B, pressed while it was
+ * being said. Amber, the colour Nib already uses for "this was marked to come
+ * back to", with a bar in the margin so it is found by scrolling, not reading.
+ */
+[data-transcript] p[data-bookmark] {
+  box-shadow: inset 3px 0 0 var(--amber);
+  padding-left: 8px;
+  background: rgba(255, 176, 84, 0.08);
+}
+
+[data-transcript] p[data-bookmark]::before {
+  content: 'Bokmärke · ';
+  color: var(--amber);
+  font-size: 11px;
+}

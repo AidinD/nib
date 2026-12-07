@@ -53,7 +53,18 @@ export interface Prefs {
    * should do - the case that made it feel heavy is a hub note with a dozen.
    */
   mentionsOpen: boolean
+  /**
+   * How many minutes the listening buffer keeps - see lib/replay.ts. Per
+   * machine, like the rest: it is a cost in this machine's memory (about 0.3 MB
+   * a minute), not a fact about the notes.
+   */
+  listenMinutes: number
 }
+
+export const LISTEN_MIN = 5
+export const LISTEN_MAX = 180
+export const LISTEN_STEP = 5
+const LISTEN_DEFAULT = 60
 
 const KEY = 'nib.prefs'
 
@@ -63,7 +74,8 @@ export function readPrefs(): Prefs {
     serif: false,
     measure: MEASURE_DEFAULT,
     listWidth: LIST_DEFAULT,
-    mentionsOpen: true
+    mentionsOpen: true,
+    listenMinutes: LISTEN_DEFAULT
   }
   try {
     const raw = window.localStorage.getItem(KEY)
@@ -89,7 +101,13 @@ export function readPrefs(): Prefs {
         parsed.listWidth <= LIST_MAX
           ? parsed.listWidth
           : LIST_DEFAULT,
-      mentionsOpen: parsed.mentionsOpen !== false
+      mentionsOpen: parsed.mentionsOpen !== false,
+      listenMinutes:
+        typeof parsed.listenMinutes === 'number' &&
+        parsed.listenMinutes >= LISTEN_MIN &&
+        parsed.listenMinutes <= LISTEN_MAX
+          ? Math.round(parsed.listenMinutes)
+          : LISTEN_DEFAULT
     }
   } catch {
     // A corrupt preferences blob is not worth failing a window over.

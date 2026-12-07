@@ -17,6 +17,7 @@ import type { ConversationKind } from '@shared/conversation'
 import type { Language } from './RecordPanel'
 import type { Recorder } from '../lib/recorder'
 import { startRecording } from '../lib/recorder'
+import { decodeStore, takeListening } from '../lib/replay'
 import { otherLanguage, rememberLanguage } from '../lib/language'
 import type { NoteChoice } from './NotePicker'
 import { SlashMenu, matchCommands } from './SlashMenu'
@@ -176,11 +177,39 @@ interface EditorProps {
 
 /** Starting and stopping a recording from outside the editor - Ctrl+Alt+,. */
 export interface RecordingControl {
-  /** Start recording into this note, which need not be the one on screen yet. */
-  start: (noteId: string, language: Language) => Promise<{ ok: true } | { ok: false; error: string }>
+  /**
+   * Start recording into this note, which need not be the one on screen yet -
+   * `lead` seconds back into the listening buffer, when it is on.
+   */
+  start: (noteId: string, language: Language, lead?: number) => Promise<{ ok: true } | { ok: false; error: string }>
   stop: () => Promise<{ ok: boolean; error?: string }>
   /** The note being recorded into, or null. */
   recordingNoteId: () => string | null
+  /** A bookmark in the running recording - false when nothing is recording. */
+  bookmark: () => boolean
+  /** The listening buffer, saved into this note as a recording and transcribed. */
+  saveListening: (
+    noteId: string,
+    language: Language,
+    onProgress?: (fraction: number) => void
+  ) => Promise<{ ok: true; seconds: number; partial?: string } | { ok: false; error: string }>
+}
+
+/** What a recording block can carry besides its audio. */
+export interface RecordingExtra {
+  /** Seconds into the file - Ctrl+Alt+B. */
+  bookmarks?: number[]
+  /** Where it came from, when not from Record: a saved listening buffer. */
+  source?: 'listening'
+}
+
+function withExtra(block: HTMLElement, extra: RecordingExtra | undefined): void {
+  if (extra?.bookmarks !== undefined && extra.bookmarks.length > 0) {
+    block.dataset.bookmarks = extra.bookmarks.join(',')
+  }
+  if (extra?.source !== undefined) {
+    block.dataset.source = extra.source
+  }
 }
 
 type SaveState = 'saved' | 'dirty' | 'saving'
@@ -1338,7 +1367,8 @@ export function Editor({
       path: string,
       seconds: number,
       language: Language,
-      imported?: { origin: string }
+      imported?: { origin: string },
+      extra?: RecordingExtra
     ): HTMLElement | null => {
       const root = bodyRef.current
       if (root === null) {
@@ -1349,6 +1379,7 @@ export function Editor({
       block.dataset.seconds = String(seconds)
       block.dataset.language = language
       block.dataset.state = 'recorded'
+      withExtra(block, extra)
       if (imported !== undefined) {
         // `source` is what asks for the voices to be separated when it is
         // transcribed, and `origin` is the phone's own filename, kept so the
@@ -1381,7 +1412,9 @@ export function Editor({
 
       // A phone in a room has no call to end: its file is the meeting as it
       // was recorded, and the dead-air search would only find a quiet room.
-      if (imported !== undefined) {
+      // Nor has a saved listening buffer: an hour of mostly quiet room with a
+      // call somewhere in it would read as a call that ended at minute five.
+      if (imported !== undefined || extra?.source === 'listening') {
         return block
       }
 
@@ -1421,7 +1454,7 @@ export function Editor({
   const indexRef = useRef(index)
   indexRef.current = index
   const landRecording = useCallback(
-    async (owner: string, path: string, seconds: number, language: Language): Promise<void> => {
+    async (owner: string, path: string, seconds: number, language: Language, extra?: RecordingExtra): Promise<void> => {
       const meta = indexRef.current.categories
         .flatMap((category) => category.notes)
         .find((candidate) => candidate.id === owner)
@@ -1438,12 +1471,12 @@ export function Editor({
         }
         const renamed = (await window.nib.moveRecording(path, here)) ?? path
         if (shownId.current === here) {
-          insertRecordingBlock(renamed, seconds, language)
+          insertRecordingBlock(renamed, seconds, language, undefined, extra)
         }
         return
       }
       if (shownId.current === owner) {
-        insertRecordingBlock(path, seconds, language)
+        insertRecordingBlock(path, seconds, language, undefined, extra)
         return
       }
       const doc = (await window.nib.readNote(owner)) ?? {
@@ -1462,6 +1495,7 @@ export function Editor({
       block.dataset.seconds = String(seconds)
       block.dataset.language = language
       block.dataset.state = 'recorded'
+      withExtra(block, extra)
       if (placeRecording(holder, block)) {
         const after = document.createElement('p')
         after.appendChild(document.createElement('br'))
@@ -1485,7 +1519,7 @@ export function Editor({
           (candidate) => candidate.dataset.recording === path
         )
       ) {
-        insertRecordingBlock(path, seconds, language)
+        insertRecordingBlock(path, seconds, language, undefined, extra)
       }
     },
     [insertRecordingBlock, onSaved, onAudioChanged]
@@ -1505,7 +1539,9 @@ export function Editor({
     setRecording(null)
     const done = await live.recorder.stop()
     if (done !== null) {
-      await landRecording(live.noteId, done.path, done.seconds, live.language)
+      await landRecording(live.noteId, done.path, done.seconds, live.language, {
+        bookmarks: live.recorder.bookmarks()
+      })
       // Saved now rather than after the typing debounce: a stop can be the last
       // thing before the window closes (see `stopBeforeClosing`), and the block
       // is the only thing pointing at the audio.
@@ -1522,13 +1558,13 @@ export function Editor({
    */
   if (recordingControl !== undefined) {
     recordingControl.current = {
-      start: async (noteId, language) => {
+      start: async (noteId, language, lead = 0) => {
         if (recordingRef.current !== null || startingRef.current) {
           return { ok: false, error: 'Already recording.' }
         }
         startingRef.current = true
         try {
-          const recorder = await startRecording(noteId)
+          const recorder = await startRecording(noteId, lead)
           const live = { recorder, language, noteId }
           recordingRef.current = live
           setPanel(false)
@@ -1542,7 +1578,81 @@ export function Editor({
         }
       },
       stop: stopRecordingNow,
-      recordingNoteId: () => recordingRef.current?.noteId ?? null
+      recordingNoteId: () => recordingRef.current?.noteId ?? null,
+      bookmark: () => {
+        const live = recordingRef.current
+        if (live === null) {
+          return false
+        }
+        live.recorder.bookmark()
+        return true
+      },
+      saveListening: async (noteId, language, onProgress) => {
+        /*
+         * Everything the buffer holds, taken out of it in one tick - the buffer
+         * goes on listening from empty - then decoded into an ordinary
+         * recording file and filed like one. See lib/replay.ts.
+         */
+        const store = await takeListening()
+        if (store === null) {
+          return { ok: false, error: 'Nib is not listening.' }
+        }
+        if (store.seconds() < 1) {
+          return { ok: false, error: 'Nothing has been heard yet.' }
+        }
+        const bookmarks = store.bookmarkSeconds()
+        const path = await window.nib.replay.open(noteId)
+        let done: { path: string; seconds: number; bytes: number } | null = null
+        let failed: string | null = null
+        try {
+          await decodeStore(
+            store,
+            (frames) => window.nib.replay.chunk(path, new Uint8Array(frames.buffer, frames.byteOffset, frames.byteLength)),
+            onProgress
+          )
+        } catch (error) {
+          // What was decoded before the failure is still filed below: the
+          // buffer has been taken, and part of it beats none of it.
+          failed = error instanceof Error ? error.message : String(error)
+          console.error('[nib] the listening buffer could not be decoded whole', error)
+        } finally {
+          // Closed whatever happened, so the header is patched on what did get written.
+          done = await window.nib.replay.close(path).catch(() => null)
+        }
+        if (done === null || done.seconds < 1) {
+          await window.nib.deleteRecording(path).catch(() => undefined)
+          return { ok: false, error: failed ?? 'The saved audio could not be written.' }
+        }
+        const written = done
+        const extra: RecordingExtra = { bookmarks, source: 'listening' }
+        await landRecording(noteId, written.path, written.seconds, language, extra)
+        if (shownId.current === noteId) {
+          await save()
+        }
+        /*
+         * Transcribed at once - that is what saving is for. On the block on
+         * screen when the note is open; otherwise from a detached copy of it,
+         * and the words are written into the note's file when they come.
+         */
+        const live = bodyRef.current
+        const onScreen =
+          live === null || shownId.current !== noteId
+            ? undefined
+            : Array.from(live.querySelectorAll<HTMLElement>('[data-recording]')).find(
+                (candidate) => candidate.dataset.recording === written.path
+              )
+        let block = onScreen
+        if (block === undefined) {
+          block = document.createElement('div')
+          block.dataset.recording = written.path
+          block.dataset.seconds = String(written.seconds)
+          block.dataset.language = language
+          block.dataset.state = 'recorded'
+          withExtra(block, extra)
+        }
+        void transcribeBlock(block, noteId)
+        return { ok: true, seconds: written.seconds, ...(failed === null ? {} : { partial: failed }) }
+      }
     }
   }
 
@@ -1651,19 +1761,31 @@ export function Editor({
    * name is only what this notebook calls that side - which is why getting it
    * from the filing is honest and getting it from the words would not be.
    */
-  const speakerNames = useCallback((): { mine: string; theirs: string } => {
+  const speakerNames = useCallback((noteId?: string | null): { mine: string; theirs: string } => {
+    // The note being transcribed, which is not always the one open.
+    const owner =
+      index.categories.flatMap((category) => category.notes).find((candidate) => candidate.id === noteId) ?? note
     const sub = index.categories
-      .find((category) => category.id === note?.categoryId)
-      ?.subs.find((candidate) => candidate.id === note?.subId)
+      .find((category) => category.id === owner?.categoryId)
+      ?.subs.find((candidate) => candidate.id === owner?.subId)
     const theirs = sub?.name.trim() ?? ''
     return { mine: 'Jag', theirs: theirs.length > 0 ? theirs : 'Dem' }
   }, [index, note])
 
+  /*
+   * `owner` is for a recording whose note may not be the one on screen - a
+   * saved listening buffer, transcribed the moment it is filed. The block is
+   * then a detached element carrying the recording's attributes: everything
+   * below already finds the live block by path, or patches the note's file when
+   * there is none on screen, so a detached one is only where the start reads
+   * the attributes from.
+   */
   const transcribeBlock = useCallback(
-    async (block: HTMLElement) => {
+    async (block: HTMLElement, owner?: string) => {
       const root = bodyRef.current
       const path = block.dataset.recording
-      if (root === null || path === undefined || block.dataset.state === 'working') {
+      // With an owner no note need be open at all: the words go to its file.
+      if ((root === null && owner === undefined) || path === undefined || block.dataset.state === 'working') {
         return
       }
       /*
@@ -1685,7 +1807,7 @@ export function Editor({
        * one entirely. Everything after the await is decided against this id
        * rather than against whatever is on screen.
        */
-      const noteId = loadedId.current
+      const noteId = owner ?? loadedId.current
       const language = block.dataset.language === 'en' ? 'en' : 'sv'
       // What a new recording is labelled with next time - see lib/language.ts.
       rememberLanguage(language)
@@ -1697,8 +1819,14 @@ export function Editor({
        * the same audio are carried over by voice number.
        */
       const voices = block.dataset.source === 'import'
-      const earlier = transcriptForRecording(root, path)
+      const earlier = root !== null && noteId === loadedId.current ? transcriptForRecording(root, path) : null
       const names = earlier === null ? {} : voiceNames(earlier)
+      // The bookmarks dropped while it was recorded or listened to - Ctrl+Alt+B.
+      const bookmarks = (block.dataset.bookmarks ?? '')
+        .split(',')
+        .filter((at) => at.trim().length > 0)
+        .map(Number)
+        .filter((at) => Number.isFinite(at))
 
       const status = await window.nib.transcribeStatus(language)
       if (!status.ready) {
@@ -1709,7 +1837,9 @@ export function Editor({
 
       transcribing.current.add(path)
       block.dataset.state = 'working'
-      applyRecordingBlocks(root)
+      if (root !== null) {
+        applyRecordingBlocks(root)
+      }
       /*
        * Progress is written to whichever block is on screen for this audio, not
        * to the one captured above.
@@ -1732,7 +1862,7 @@ export function Editor({
           showing.textContent = text
         }
       }
-      const kind = voices ? 'Imported recording' : 'Recording'
+      const kind = voices ? 'Imported recording' : block.dataset.source === 'listening' ? 'Saved listening' : 'Recording'
       const stopProgress = window.nib.onTranscribeProgress((fraction) =>
         showProgress(`${kind} · transcribing… ${Math.round(fraction * 100)}%`)
       )
@@ -1760,8 +1890,9 @@ export function Editor({
         holder.innerHTML = transcriptHtml(
           result.segments,
           Math.max(1, Math.round(seconds / 60)),
-          speakerNames(),
-          result.voices === undefined ? undefined : { count: result.voices.count, names }
+          speakerNames(noteId),
+          result.voices === undefined ? undefined : { count: result.voices.count, names },
+          bookmarks
         )
         /*
          * What became of the voices, for the block to say. Stored as attributes

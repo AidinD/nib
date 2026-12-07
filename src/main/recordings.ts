@@ -1,4 +1,4 @@
-import { createWriteStream, WriteStream } from 'fs'
+import { createReadStream, createWriteStream, WriteStream } from 'fs'
 import { promises as fs } from 'fs'
 import type { FileHandle } from 'fs/promises'
 import { basename, dirname, join, resolve } from 'path'
@@ -58,6 +58,14 @@ interface Recording {
   channels: number
   /** Whose recording this is - also in the filename, kept here so nothing parses it back out. */
   noteId: string
+  /**
+   * The listening buffer's minutes a recording begins with, written beside it
+   * as raw samples while the live audio goes straight into the recording's own
+   * file - and joined in front of it when the recording stops. The live audio
+   * is never held back waiting for the lead to be decoded, so a crash part-way
+   * costs the lead, not the meeting. See renderer/src/lib/recorder.ts.
+   */
+  lead?: { path: string; stream: WriteStream; bytes: number }
 }
 
 /** One at a time, deliberately: two meetings at once is a mistake, not a feature. */
@@ -89,7 +97,8 @@ export function currentRecording(): { noteId: string; path: string; seconds: num
 export async function startRecording(
   recordingsDir: string,
   noteId: string,
-  channels = 2
+  channels = 2,
+  withLead = false
 ): Promise<string> {
   if (current !== null) {
     throw new Error('Already recording')
@@ -101,7 +110,25 @@ export async function startRecording(
   const stream = createWriteStream(path)
   stream.write(header(0, channels))
   current = { path, stream, bytes: 0, started: Date.now(), channels, noteId }
+  if (withLead) {
+    const leadPath = `${path}${LEAD_SUFFIX}`
+    current.lead = { path: leadPath, stream: createWriteStream(leadPath), bytes: 0 }
+  }
   return path
+}
+
+/** The lead's own file, beside the recording until it is joined in front of it. */
+const LEAD_SUFFIX = '.lead'
+
+/** The lead's samples, decoded from the listening buffer, in order. */
+export function appendLead(chunk: Uint8Array): void {
+  const lead = current?.lead
+  if (lead === undefined) {
+    return
+  }
+  // A whole number of frames only: half a frame would shift every sample after it.
+  lead.stream.write(Buffer.from(chunk))
+  lead.bytes += chunk.byteLength
 }
 
 /**
@@ -157,7 +184,57 @@ export async function stopRecording(): Promise<{ path: string; seconds: number; 
     return null
   }
   current = null
+  // The level log is written by `finish` as soon as the file is whole, so it
+  // exists even if the audio is discarded before anyone transcribes it. Not
+  // awaited: nothing waiting on Stop should wait on a measurement. See
+  // call-levels.ts.
+  return finish(recording)
+}
 
+/*
+ * A saved listening buffer, written as a recording of its own.
+ *
+ * Its own file handles, apart from `current`, because a buffer can be saved
+ * while a recording is running - the buffer then holds the minutes before that
+ * recording began, and those are a different file. The samples arrive decoded
+ * from the renderer (see replay.ts) in pieces, in order, and the header is
+ * patched when the last one is in, the same as a recording's. Keyed by path.
+ */
+const saving = new Map<string, Recording>()
+
+export async function openSavedBuffer(recordingsDir: string, noteId: string, channels = 2): Promise<string> {
+  await fs.mkdir(recordingsDir, { recursive: true })
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+  const path = join(recordingsDir, `${noteId}-${stamp}.wav`)
+  if (saving.has(path) || current?.path === path) {
+    throw new Error('A recording with that name is already being written')
+  }
+  const stream = createWriteStream(path)
+  stream.write(header(0, channels))
+  saving.set(path, { path, stream, bytes: 0, started: Date.now(), channels, noteId })
+  return path
+}
+
+export function appendSavedBuffer(path: string, chunk: Uint8Array): void {
+  const recording = saving.get(path)
+  if (recording === undefined) {
+    return
+  }
+  recording.stream.write(Buffer.from(chunk))
+  recording.bytes += chunk.byteLength
+}
+
+export async function closeSavedBuffer(path: string): Promise<{ path: string; seconds: number; bytes: number } | null> {
+  const recording = saving.get(path)
+  if (recording === undefined) {
+    return null
+  }
+  saving.delete(path)
+  return finish(recording)
+}
+
+/** Close a file and patch the two lengths its header could not know. */
+async function finish(recording: Recording): Promise<{ path: string; seconds: number; bytes: number }> {
   await new Promise<void>((resolve) => recording.stream.end(resolve))
   const handle = await fs.open(recording.path, 'r+')
   try {
@@ -165,21 +242,63 @@ export async function stopRecording(): Promise<{ path: string; seconds: number; 
   } finally {
     await handle.close()
   }
-
-  // The level log, written as soon as the file is whole, so it exists even if
-  // the audio is discarded before anyone transcribes it. Not awaited: nothing
-  // waiting on Stop should wait on a measurement. See call-levels.ts.
+  /*
+   * The lead goes in front. Written as a new file and renamed over the
+   * recording only once whole: until the rename the recording is a complete
+   * file of its own - the live audio, header patched - so whatever happens in
+   * between, the meeting is on disk.
+   */
+  const lead = recording.lead
+  if (lead !== undefined) {
+    await new Promise<void>((resolve) => lead.stream.end(resolve))
+    const frame = (recording.channels * BITS) / 8
+    const leadBytes = lead.bytes - (lead.bytes % frame)
+    if (leadBytes > 0) {
+      try {
+        const joining = `${recording.path}.joining`
+        const out = createWriteStream(joining)
+        out.write(header(leadBytes + recording.bytes, recording.channels))
+        await pipeInto(out, lead.path, 0, leadBytes - 1)
+        if (recording.bytes > 0) {
+          await pipeInto(out, recording.path, 44, 44 + recording.bytes - 1)
+        }
+        await new Promise<void>((resolve, reject) => out.end((error?: Error | null) => (error ? reject(error) : resolve())))
+        await fs.rename(joining, recording.path)
+        recording.bytes += leadBytes
+      } catch (error) {
+        // The recording stays as it is - the live audio, without its lead.
+        console.error('[nib] the lead could not be joined to the recording', error)
+      }
+    }
+    await fs.rm(lead.path, { force: true }).catch(() => undefined)
+  }
   if (recording.channels === 2) {
     void writeLevelLog(recording.path)
   }
-
   return {
     path: recording.path,
     bytes: recording.bytes,
-    seconds: Math.round(
-      recording.bytes / ((SAMPLE_RATE * recording.channels * BITS) / 8)
-    )
+    seconds: Math.round(recording.bytes / ((SAMPLE_RATE * recording.channels * BITS) / 8))
   }
+}
+
+/** Copy a byte range of a file onto the end of a stream that stays open. */
+function pipeInto(out: WriteStream, from: string, start: number, end: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const input = createReadStream(from, { start, end })
+    input.on('error', reject)
+    input.on('end', () => resolve())
+    input.pipe(out, { end: false })
+  })
+}
+
+/** Every buffer still being written - closed, header and all, when the app quits. */
+export async function closeAllSavedBuffers(): Promise<void> {
+  await Promise.all([...saving.keys()].map((path) => closeSavedBuffer(path).catch(() => null)))
+}
+
+export function isSavingBuffer(): boolean {
+  return saving.size > 0
 }
 
 /**
@@ -212,6 +331,19 @@ export async function sweepRecordings(
   }
 
   for (const name of names) {
+    /*
+     * A recording's lead, or the join of one, left by a run that died before its
+     * recording stopped. The recording itself is whole without it (see
+     * `finish`), and these hold call audio nothing points at.
+     */
+    if (name.endsWith(LEAD_SUFFIX) || name.endsWith('.joining')) {
+      const path = join(recordingsDir, name)
+      if (current !== null && path.startsWith(current.path)) {
+        continue
+      }
+      await fs.rm(path, { force: true }).catch(() => undefined)
+      continue
+    }
     if (!name.endsWith('.wav')) {
       continue
     }
