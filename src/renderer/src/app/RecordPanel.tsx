@@ -7,6 +7,7 @@ import { lastLanguage } from '../lib/language'
 import type { Language } from '../lib/language'
 import { listeningState } from '../lib/replay'
 import { LeadChoice } from './LeadChoice'
+import { ShowCornerButton, useCornerHidden } from './ListenControl'
 
 /*
  * Starting a recording, and watching it run.
@@ -178,6 +179,7 @@ export function RecordingBar({
    * microphone recovers and fails again, that is news, and it is said again.
    */
   const [hidden, setHidden] = useState<MicProblem | null>(null)
+  const boxHidden = useCornerHidden()
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -229,6 +231,7 @@ export function RecordingBar({
           {marks} {marks === 1 ? 'bookmark' : 'bookmarks'}
         </span>
       )}
+      {boxHidden && <ShowCornerButton />}
       <button type="button" className="recording-stop" onClick={onStop}>
         Stop
       </button>

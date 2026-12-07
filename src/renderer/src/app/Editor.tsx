@@ -510,6 +510,30 @@ export function Editor({
    * `working` blocks are telling the truth.
    */
   const transcribing = useRef<Set<string>>(new Set())
+  /*
+   * What each running transcription last said, by recording path - so a note
+   * opened while its audio is in whisper shows that, instead of "click to
+   * transcribe". A save from Ctrl+Alt+S is transcribed with its note closed,
+   * and the first one in real use showed the click for a minute while the
+   * transcript was being made behind it.
+   */
+  const progressShown = useRef<Map<string, string>>(new Map())
+  const showRunning = useCallback((root: HTMLElement, phase: 'state' | 'text') => {
+    for (const block of root.querySelectorAll<HTMLElement>('[data-recording]')) {
+      const path = block.dataset.recording
+      if (path === undefined || !transcribing.current.has(path)) {
+        continue
+      }
+      if (phase === 'state') {
+        block.dataset.state = 'working'
+      } else {
+        const text = progressShown.current.get(path)
+        if (text !== undefined) {
+          block.textContent = text
+        }
+      }
+    }
+  }, [])
   // The `edited` stamp of what is currently in the body. Anything newer on disk
   // came from somewhere else - this note's sticky window, or another machine.
   const loadedEdited = useRef(0)
@@ -607,7 +631,9 @@ export function Editor({
       // a block already marked working. The live set spares a block whose audio
       // really is going through whisper right now.
       forgetStaleTranscribing(bodyRef.current, transcribing.current)
+      showRunning(bodyRef.current, 'state')
       applyRecordingBlocks(bodyRef.current)
+      showRunning(bodyRef.current, 'text')
       applyTranscriptBlocks(bodyRef.current)
       applyTimeMarks(bodyRef.current)
       applySummaryBlocks(bodyRef.current)
@@ -690,7 +716,9 @@ export function Editor({
       // a block already marked working. The live set spares a block whose audio
       // really is going through whisper right now.
       forgetStaleTranscribing(bodyRef.current, transcribing.current)
+      showRunning(bodyRef.current, 'state')
       applyRecordingBlocks(bodyRef.current)
+      showRunning(bodyRef.current, 'text')
       applyTranscriptBlocks(bodyRef.current)
       applyTimeMarks(bodyRef.current)
       applySummaryBlocks(bodyRef.current)
@@ -1850,6 +1878,7 @@ export function Editor({
        * Looked up per tick because the element is replaced on every reload.
        */
       const showProgress = (text: string): void => {
+        progressShown.current.set(path, text)
         const live = bodyRef.current
         if (live === null || loadedId.current !== noteId) {
           return
@@ -2034,6 +2063,7 @@ export function Editor({
         // Whatever happened, this file is no longer in whisper's hands - so the
         // next click is allowed to try again.
         transcribing.current.delete(path)
+        progressShown.current.delete(path)
       }
     },
     [onBodyInput, onSaved, speakerNames]

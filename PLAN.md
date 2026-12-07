@@ -470,6 +470,19 @@ Every requirement on the original list is now built. What is left is smaller:
     only part of what is held (the transcript is searched instead); and keeping
     the buffer across a restart - it is in memory only, on purpose.
 
+    First real use (0.25.0): a 74 s save with two bookmarks, transcribed about a
+    minute later, the amber bars in place. It asked for two things, both in
+    0.25.1 (DECISIONS 2026-12-07, the corner box):
+    - **The corner box.** Check in use: it shows when Listen starts and when a
+      recording starts; a real click on its Bookmark button lands without taking
+      the focus from the call; × hides it, and "Show box" on the strip brings it
+      back; it is **not** in a Teams or Zoom screen share while presenting.
+    - **A bookmark seen to land**: Ctrl+Alt+B from inside a call should light
+      the box amber with "Bookmarked" at once - also when the box is hidden.
+    - **Transcription progress after a hotkey save**: the box should say
+      "Transcribing…" and then "Transcript ready", and opening the note before
+      then should say "transcribing…", never "click to transcribe".
+
 Everything else in the first version's scope is done: the three panes, the
 sidebar, the editor, persistence, inline images, sticky windows, drag and drop,
 and the mock's three adjustable settings. Sticky windows now also come back on

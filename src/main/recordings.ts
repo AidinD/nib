@@ -76,6 +76,15 @@ export function isRecording(): boolean {
 }
 
 /** The recording running now - which note, and how long, from the bytes written. */
+/** How long the running recording is so far, the listening lead it begins with included. */
+export function recordedSeconds(): number {
+  if (current === null) {
+    return 0
+  }
+  const bytes = current.bytes + (current.lead?.bytes ?? 0)
+  return Math.round(bytes / ((SAMPLE_RATE * current.channels * BITS) / 8))
+}
+
 export function currentRecording(): { noteId: string; path: string; seconds: number } | null {
   if (current === null) {
     return null

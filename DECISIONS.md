@@ -3,6 +3,86 @@
 Newest first.
 Each entry records the decision, what else was considered, and why the choice was made.
 
+## 2026-12-07 - The corner box: listening and recording said on screen, and a bookmark seen to land
+
+**The ask**, after the first real use of Listen (0.25.0; a 74 s save with two
+bookmarks, transcribed about a minute later): "Kan vi få upp någon typ av
+feedback på att ett bokmärke faktiskt sparas? kan vi också lägga till en ruta
+som syns när inspelningen är igång, i nedre högra hörnet, ungefär som pompom har
+(men att den går att trycka bort och hämta upp - så att jag kan gömma den om jag
+t.ex presenterar skärmen)". And from the same test: the saved note said "click
+to transcribe" for about a minute while it was being transcribed.
+
+**Decided.**
+
+- **A box at the bottom right of the screen** (`main/corner.ts`,
+  `renderer/src/corner/CornerBox.tsx`) whenever Nib listens or records: what is
+  running (Recording wins over Listening, and Listening says "paused" while a
+  recording holds it), the time recorded or held, the bookmarks, and buttons for
+  Bookmark and - while listening - Save. A click on the card brings Nib forward.
+  Modelled on PomPom's pinned mini widget: frameless, transparent, always on top
+  of the work area's corner, 280×92.
+- **It never takes focus.** It is clicked from inside a call, and a bookmark
+  button that took the keyboard from the call's window would be worse than none.
+- **A bookmark is confirmed on the box**, from any source - the key, the box,
+  the strip - in amber for 2.5 s with a pulse ("Bookmarked", "Bookmarked · 3").
+  The confirmation comes from the page after the bookmark is actually in the
+  buffer or the recording, so it cannot say yes to one that was not taken.
+- **× dismisses it**, and the capture carries on. It comes back from a "Show box"
+  button on the Listen strip and on the recording bar. The dismissal lasts until
+  the capture stops; the next Listen or recording shows the box again, so it is
+  never off for good by accident.
+- **A bookmark while it is dismissed shows it for those 2.5 s** and puts it away
+  again. A bookmark that cannot be seen to land is the problem this exists for,
+  and the box is not in a screen share either way (next point).
+- **It is kept out of screen captures** (`setContentProtection`): Windows leaves
+  it out of what Teams, Zoom, a browser or a screenshot sees. It is for the
+  person at this screen, and presenting is when it must not be in the picture.
+  Dismissing it is still there for the screen it covers.
+- **What happens to audio already taken is said on it**: "Saving… 40%", then
+  "Transcribing… 63%", "Transcribed · separating voices…", and "Transcript ready"
+  - from the main process, which runs the transcription, so a save from
+  Ctrl+Alt+S with Nib behind the call shows its progress too.
+- **A note opened while its audio is in whisper says "transcribing…"** with the
+  last progress, rather than "click to transcribe". The editor already knew
+  which files were being transcribed; it now marks their blocks as working on
+  load and puts back the last progress it showed.
+- **Chromium's native occlusion tracking is off**
+  (`--disable-features=CalculateNativeWinOcclusion`, in main/index.ts). With
+  the box on screen, the main window restored by the quick prompt's Open note
+  came back visible and focused to Windows but "hidden" to its own page: no
+  animation frames, a window that would look frozen. `quick-record.steps.mjs`
+  caught it three runs in three. Not the box's transparency, its content
+  protection, its being unfocusable, nor `show` against `showInactive` - each
+  tried alone, none changed it; this switch did. The cost is that a Nib window
+  behind another keeps painting.
+
+**Rejected.** A Windows notification for the bookmark: it would be in a screen
+share, it lands in the notification centre to be cleared later, and Focus Assist
+swallows it during exactly the calls this is for. A tray icon to bring the box
+back: Nib has no tray, and one for this alone is a second place to look. A key
+to show it: three global keys held while capturing is already the ceiling.
+Remembering the dismissal across captures: a box hidden last Tuesday and
+forgotten is a recording nobody knows is running.
+
+**Verified.** `test/e2e/corner.steps.mjs`, in the built app with generated tones:
+no box before a capture; Listen brings it up, saying Listening and counting;
+a bookmark from the key and one from the box's button, each confirmed at once,
+then counted; × hides it while listening carries on, the strip offers it back; a
+bookmark while hidden shows it, confirmed, and puts it away; Show box brings it
+back; Save from the box files the buffer, and the box said "Saving… 34%",
+"Transcribing…", "Transcribing… 100%", "Transcribed · separating voices…",
+"Transcript ready"; the saved note opened mid-transcription said "transcribing…"
+and got its transcript when done; during a recording it says Recording, has no
+Save, and confirms that recording's bookmark; it goes when the capture stops, and
+the next Listen shows it again after a dismissal.
+
+**Not verified.** A real mouse click on it: the box is a non-focusable window,
+which Windows gives clicks to, but the e2e clicks inside its page. That it is
+really missing from a real screen share: content protection is Windows'
+`WDA_EXCLUDEFROMCAPTURE`, not tested against Teams or Zoom here. Where it lands
+with two screens: always the primary one's corner. The physical keys, as before.
+
 ## 2026-12-07 - Listen: the last hour kept in memory, saved after the fact
 
 **The ask.** The owner, in a call with Nib open and no recording started: "Efter

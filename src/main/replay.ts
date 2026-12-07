@@ -4,6 +4,7 @@ import type { ReplayKeys, ReplayReport } from '@shared/replay'
 import { appendSavedBuffer, closeSavedBuffer, isRecording, openSavedBuffer } from './recordings'
 import { existingQuickWindow, mainWindows } from './windows'
 import { inMainWindow, setSavingInPage, showListeningIndicator } from './quick'
+import { cornerSaving, refreshCorner } from './corner'
 
 /*
  * Listening, as the main process sees it: the two keys, the taskbar ring, and
@@ -67,6 +68,7 @@ export function updateReplayKeys(): void {
   keys.save = want(SAVE_ACCELERATOR, report.listening, () => void pressSave())
   keys.bookmark = want(BOOKMARK_ACCELERATOR, report.listening || recording, () => void pressBookmark())
   showListeningIndicator(report.listening)
+  refreshCorner()
   for (const window of mainWindows()) {
     if (!window.isDestroyed()) {
       window.webContents.send('replay:keys', { ...keys })
@@ -86,7 +88,10 @@ export function registerReplay(recordingsDir: () => string): void {
     updateReplayKeys()
   })
   ipcMain.handle('replay:keys', () => ({ ...keys }))
-  ipcMain.on('replay:saving', (_event, saving: boolean) => setSavingInPage(saving === true))
+  ipcMain.on('replay:saving', (_event, saving: boolean, fraction?: number) => {
+    setSavingInPage(saving === true)
+    cornerSaving(saving === true ? Math.min(1, Math.max(0, Number(fraction) || 0)) : null)
+  })
 
   /*
    * A saved buffer, written as an ordinary recording file - see

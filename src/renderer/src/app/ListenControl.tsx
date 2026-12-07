@@ -17,6 +17,37 @@ import type { ListeningState } from '../lib/replay'
  * it, the buffer becomes a recording. See DECISIONS 2026-12-07.
  */
 
+/** Whether the corner box is dismissed - main/corner.ts. */
+export function useCornerHidden(): boolean {
+  const [hidden, setHidden] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    void window.nib.corner.hidden().then((value) => {
+      if (!cancelled) setHidden(value)
+    })
+    const off = window.nib.corner.onHidden(setHidden)
+    return () => {
+      cancelled = true
+      off()
+    }
+  }, [])
+  return hidden
+}
+
+/** Brings a dismissed corner box back. */
+export function ShowCornerButton(): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      className="corner-show"
+      title="Show the box in the corner of the screen again"
+      onClick={() => window.nib.corner.show()}
+    >
+      Show box
+    </button>
+  )
+}
+
 function held(seconds: number): string {
   const minutes = Math.floor(seconds / 60)
   return minutes >= 1 ? `${minutes} min` : `${seconds} s`
@@ -40,6 +71,7 @@ export function ListenControl({
 }): React.JSX.Element {
   const [state, setState] = useState<ListeningState>(listeningState)
   const [keys, setKeys] = useState<ReplayKeys>({ save: true, bookmark: true })
+  const boxHidden = useCornerHidden()
 
   useEffect(() => {
     const refresh = (): void => setState(listeningState())
@@ -102,6 +134,7 @@ export function ListenControl({
         </span>
       )}
       {(taken.length > 0 || state.problem !== null) && <span className="listen-warn">!</span>}
+      {boxHidden && <ShowCornerButton />}
       <button type="button" className="listen-save" disabled={saving !== null || state.seconds < 1} onClick={onSave}>
         Save
       </button>

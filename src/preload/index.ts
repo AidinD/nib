@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { DrawingDoc, NibIndex, NoteDoc } from '../shared/types'
 import type { QuickResult, QuickStart, QuickState } from '../shared/quick-record'
 import type { ReplayKeys, ReplayReport } from '../shared/replay'
+import type { CornerAction, CornerState } from '../shared/corner'
 
 /**
  * The whole surface the renderer gets. Everything that touches disk happens in
@@ -271,7 +272,10 @@ const api = {
    */
   replay: {
     report: (report: ReplayReport): void => ipcRenderer.send('replay:report', report),
-    saving: (saving: boolean): void => ipcRenderer.send('replay:saving', saving),
+    /** A save of the buffer started, moved on (0..1), or ended - for the corner box. */
+    saving: (saving: boolean, fraction?: number): void => ipcRenderer.send('replay:saving', saving, fraction),
+    /** A bookmark was taken, so the corner box can say so. */
+    bookmarked: (mark: { count: number; recording: boolean }): void => ipcRenderer.send('replay:bookmarked', mark),
     keys: (): Promise<ReplayKeys> => ipcRenderer.invoke('replay:keys'),
     onKeys: (handler: (keys: ReplayKeys) => void): (() => void) => {
       const listener = (_event: unknown, keys: ReplayKeys): void => handler(keys)
@@ -286,6 +290,30 @@ const api = {
       ipcRenderer.invoke('replay:close', path),
     /** A key press, for the e2e scripts - only answers under NIB_E2E. */
     e2ePress: (which: 'save' | 'bookmark'): Promise<void> => ipcRenderer.invoke('e2e:replay-hotkey', which)
+  },
+  /** The corner box - see src/main/corner.ts. */
+  corner: {
+    get: (): Promise<CornerState> => ipcRenderer.invoke('corner:get'),
+    onState: (handler: (state: CornerState) => void): (() => void) => {
+      const listener = (_event: unknown, state: CornerState): void => handler(state)
+      ipcRenderer.on('corner:state', listener)
+      return () => {
+        ipcRenderer.removeListener('corner:state', listener)
+      }
+    },
+    action: (action: CornerAction): void => ipcRenderer.send('corner:action', action),
+    /** From the main window: bring a dismissed box back. */
+    show: (): void => ipcRenderer.send('corner:show'),
+    hidden: (): Promise<boolean> => ipcRenderer.invoke('corner:hidden'),
+    /** Whether the box is on screen, for the e2e scripts - only answers under NIB_E2E. */
+    e2eVisible: (): Promise<boolean> => ipcRenderer.invoke('e2e:corner-visible'),
+    onHidden: (handler: (hidden: boolean) => void): (() => void) => {
+      const listener = (_event: unknown, hidden: boolean): void => handler(hidden)
+      ipcRenderer.on('corner:hidden', listener)
+      return () => {
+        ipcRenderer.removeListener('corner:hidden', listener)
+      }
+    }
   }
 }
 

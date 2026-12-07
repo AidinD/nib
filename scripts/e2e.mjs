@@ -66,7 +66,7 @@ async function findPage(hash = null) {
       const page = targets.find((target) =>
         target.type === 'page' &&
         (hash === null
-          ? !target.url.includes('#sticky/') && !target.url.includes('#quick')
+          ? !target.url.includes('#sticky/') && !target.url.includes('#quick') && !target.url.includes('#corner')
           : target.url.endsWith(hash))
       )
       if (page !== undefined) {

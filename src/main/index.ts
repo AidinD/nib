@@ -38,9 +38,11 @@ import {
   unregisterQuickRecord
 } from './quick'
 import { forgetListening, registerReplay, unregisterReplay, updateReplayKeys } from './replay'
+import { cornerWorking, registerCorner } from './corner'
 import {
   allWindows,
   closeQuickWindow,
+  existingCornerWindow,
   closeStickyWindow,
   createMainWindow,
   existingQuickWindow,
@@ -395,6 +397,7 @@ function registerIpc(): void {
     if (!sender.isDestroyed()) {
       sender.send('transcribe:voices')
     }
+    cornerWorking(path, 'Transcribed · separating voices…')
     // Its own folder, emptied first: anything in it is a mix a run that died
     // part-way left behind. See mixFolder.
     const folder = mixFolder(path)
@@ -443,57 +446,78 @@ function registerIpc(): void {
         voices
       }: { path: string; language: 'sv' | 'en'; seconds: number; voices?: boolean }
     ) => {
-      const result = await transcribe({
-        file: path,
-        language,
-        seconds,
-        roots: whisperRoots(),
-        onProgress: (fraction) => {
-          if (!event.sender.isDestroyed()) {
-            event.sender.send('transcribe:progress', fraction)
-          }
-        }
-      })
-      if (voices !== true) {
-        return await labelByVoice(event.sender, path, seconds, result)
+      // The corner box says what is being done with audio already taken - see corner.ts.
+      cornerWorking(path, 'Transcribing…')
+      let finished = false
+      try {
+        const done = await transcribeAndLabel(event, path, language, seconds, voices)
+        finished = true
+        return done
+      } finally {
+        cornerWorking(path, null, finished ? 'Transcript ready' : undefined)
       }
-
-      /*
-       * Who spoke, for a recording with one microphone - after the words, never
-       * instead of them.
-       *
-       * The transcript is already complete here, so nothing below can cost it:
-       * `diarizeFile` answers every failure with a reason rather than throwing,
-       * and the words come back either way - labelled, or unlabelled with the
-       * reason beside them. One voice is reported as one voice rather than as
-       * "Speaker 1" on every line, which would say something was told apart when
-       * nothing was.
-       */
-      if (!event.sender.isDestroyed()) {
-        event.sender.send('transcribe:voices')
-      }
-      const started = Date.now()
-      const found = await diarizeFile(path, seconds, whisperRoots())
-      const took = Math.round((Date.now() - started) / 1000)
-      if (!found.ok) {
-        console.log(`[nib] voices not separated after ${took}s: ${found.why}`)
-        return { ...result, voices: { count: 0, why: found.why, took } }
-      }
-      const labelled = labelSegments(result.segments, found.turns)
-      console.log(`[nib] ${labelled.voices} voice(s) in ${seconds}s of audio, separated in ${took}s`)
-      if (labelled.voices < 2) {
-        return {
-          ...result,
-          voices: {
-            count: labelled.voices,
-            why: labelled.voices === 0 ? 'no voice was found in it' : 'only one voice was heard',
-            took
-          }
-        }
-      }
-      return { ...result, segments: labelled.segments, voices: { count: labelled.voices, took } }
     }
   )
+
+  async function transcribeAndLabel(
+    event: Electron.IpcMainInvokeEvent,
+    path: string,
+    language: 'sv' | 'en',
+    seconds: number,
+    voices: boolean | undefined
+  ) {
+    const result = await transcribe({
+      file: path,
+      language,
+      seconds,
+      roots: whisperRoots(),
+      onProgress: (fraction) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('transcribe:progress', fraction)
+        }
+        cornerWorking(path, `Transcribing… ${Math.round(fraction * 100)}%`)
+      }
+    })
+    if (voices !== true) {
+      return await labelByVoice(event.sender, path, seconds, result)
+    }
+
+    /*
+     * Who spoke, for a recording with one microphone - after the words, never
+     * instead of them.
+     *
+     * The transcript is already complete here, so nothing below can cost it:
+     * `diarizeFile` answers every failure with a reason rather than throwing,
+     * and the words come back either way - labelled, or unlabelled with the
+     * reason beside them. One voice is reported as one voice rather than as
+     * "Speaker 1" on every line, which would say something was told apart when
+     * nothing was.
+     */
+    if (!event.sender.isDestroyed()) {
+      event.sender.send('transcribe:voices')
+    }
+    cornerWorking(path, 'Transcribed · separating voices…')
+    const started = Date.now()
+    const found = await diarizeFile(path, seconds, whisperRoots())
+    const took = Math.round((Date.now() - started) / 1000)
+    if (!found.ok) {
+      console.log(`[nib] voices not separated after ${took}s: ${found.why}`)
+      return { ...result, voices: { count: 0, why: found.why, took } }
+    }
+    const labelled = labelSegments(result.segments, found.turns)
+    console.log(`[nib] ${labelled.voices} voice(s) in ${seconds}s of audio, separated in ${took}s`)
+    if (labelled.voices < 2) {
+      return {
+        ...result,
+        voices: {
+          count: labelled.voices,
+          why: labelled.voices === 0 ? 'no voice was found in it' : 'only one voice was heard',
+          took
+        }
+      }
+    }
+    return { ...result, segments: labelled.segments, voices: { count: labelled.voices, took } }
+  }
 
   /*
    * Bringing in a recording made somewhere else - a phone on the meeting table.
@@ -591,6 +615,19 @@ function registerIpc(): void {
   })
 }
 
+/*
+ * Chromium's own occlusion tracking off.
+ *
+ * On Windows it decides a window is covered - and stops painting its page -
+ * from the windows around it. With the corner box (corner.ts) on screen, the
+ * main window restored from the taskbar or from the quick prompt's Open note
+ * stayed "hidden" to its page: no frames, a window that looked frozen. Found by
+ * test/e2e/quick-record.steps.mjs the day the box was added; this switch is the
+ * one change that cleared it. What it costs is that a Nib window behind another
+ * one keeps painting, which for a note-taking app is nothing.
+ */
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
+
 void app.whenReady().then(() => {
   electronApp.setAppUserModelId('io.github.aidind.nib')
 
@@ -677,12 +714,15 @@ void app.whenReady().then(() => {
      * the prompt is left, the prompt goes too and the app can quit as before.
      */
     window.on('closed', () => {
+      // The corner box likewise: it is never the last thing worth keeping open.
       const prompt = existingQuickWindow()
+      const corner = existingCornerWindow()
       const rest = BrowserWindow.getAllWindows().filter(
         (other) => other !== window && !other.isDestroyed()
       )
-      if (prompt !== null && rest.every((other) => other === prompt)) {
+      if (rest.length > 0 && rest.every((other) => other === prompt || other === corner)) {
         closeQuickWindow()
+        corner?.destroy()
       }
     })
   })
@@ -713,6 +753,7 @@ void app.whenReady().then(() => {
   // Ctrl+Alt+, - a recording from anywhere. See quick.ts. Before the window,
   // so its question about the key is answered.
   registerReplay(recordingsDir)
+  registerCorner()
   registerQuickRecord(async (noteId) => {
     const index = await store().loadIndex()
     for (const category of index.categories) {

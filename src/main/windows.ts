@@ -245,11 +245,62 @@ export function closeQuickWindow(): void {
   quickWindow = null
 }
 
-/** Every window that is not a sticky or the quick prompt - today that is just the main window. */
+/**
+ * The corner box - see corner.ts. Made when a capture first starts, then kept,
+ * hidden, like the quick prompt.
+ *
+ * Never focusable: it is clicked from inside a call, and taking the keyboard
+ * away from the call's window to drop a bookmark would be the opposite of
+ * helping. Windows still delivers clicks to it.
+ *
+ * Kept out of screen captures (`setContentProtection`): it is for the person
+ * at this screen, and presenting is exactly when it must not be in the picture.
+ * It can be dismissed as well, for the screen it covers.
+ */
+let cornerWindow: BrowserWindow | null = null
+
+export function cornerBoxWindow(width: number, height: number): BrowserWindow {
+  if (cornerWindow !== null && !cornerWindow.isDestroyed()) {
+    return cornerWindow
+  }
+  const window = new BrowserWindow({
+    width,
+    height,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    focusable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    fullscreenable: false,
+    minimizable: false,
+    maximizable: false,
+    title: 'Nib',
+    webPreferences: { ...baseWebPreferences(), spellcheck: false, backgroundThrottling: false }
+  })
+  window.setAlwaysOnTop(true, 'screen-saver')
+  window.setContentProtection(true)
+  window.on('closed', () => {
+    cornerWindow = null
+  })
+  loadRenderer(window, 'corner')
+  cornerWindow = window
+  return window
+}
+
+export function existingCornerWindow(): BrowserWindow | null {
+  return cornerWindow !== null && !cornerWindow.isDestroyed() ? cornerWindow : null
+}
+
+/** Every window that is not a sticky, the quick prompt or the corner box - today that is just the main window. */
 export function mainWindows(): BrowserWindow[] {
   const sticky = new Set(stickyWindows.values())
   return BrowserWindow.getAllWindows().filter(
-    (window) => !sticky.has(window) && window !== quickWindow
+    (window) => !sticky.has(window) && window !== quickWindow && window !== cornerWindow
   )
 }
 

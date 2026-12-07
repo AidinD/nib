@@ -765,7 +765,10 @@ export function App(): React.JSX.Element {
           setSelection({ kind: 'category', categoryId })
           setActiveNoteId(noteId)
         }
-        const result = await control.saveListening(noteId, lastLanguage(), (fraction) => setSaveProgress(fraction))
+        const result = await control.saveListening(noteId, lastLanguage(), (fraction) => {
+          setSaveProgress(fraction)
+          window.nib.replay.saving(true, fraction)
+        })
         if (!result.ok) {
           ops.deleteNote(noteId)
           setListenError(result.error)
@@ -795,12 +798,16 @@ export function App(): React.JSX.Element {
   )
 
   const bookmarkNow = useCallback((): { ok: boolean; error?: string } => {
+    // Said in the corner box as well, which is what is on screen when the key
+    // is pressed from inside a call - see main/corner.ts.
     if (recordingControl.current?.bookmark() === true) {
       flash('Bookmark in the recording')
+      window.nib.replay.bookmarked({ count: 0, recording: true })
       return { ok: true }
     }
     if (bookmarkListening()) {
       flash('Bookmarked')
+      window.nib.replay.bookmarked({ count: listeningState().bookmarks, recording: false })
       return { ok: true }
     }
     return { ok: false, error: 'Nothing is listening or recording.' }
