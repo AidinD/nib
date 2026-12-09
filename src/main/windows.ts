@@ -309,6 +309,34 @@ export function mainWindows(): BrowserWindow[] {
   )
 }
 
+/**
+ * Send to a window's page - only while it still has one.
+ *
+ * Every message from the main process to a window goes through here, and that
+ * is the rule this exists to keep: nothing is sent to a page that is gone. A
+ * window outlives its page by a moment as it closes - the webContents is
+ * destroyed first, and fires 'destroyed' while `window.isDestroyed()` is still
+ * false - and `send` on it throws "Object has been destroyed". Uncaught in the
+ * main process, that is a native error dialog, and 0.25.0 to 0.25.2 showed it
+ * on every close: the main window's 'destroyed' forgot the listening buffer,
+ * which updated the keys, which told the main window - the one going. The
+ * windows' own checks looked at the window, never at its page.
+ *
+ * `test/main-sends.test.mjs` fails if a `webContents.send` appears anywhere
+ * else in the main process.
+ */
+export function sendToPage(
+  window: BrowserWindow | null | undefined,
+  channel: string,
+  ...args: unknown[]
+): boolean {
+  if (window === null || window === undefined || window.isDestroyed() || window.webContents.isDestroyed()) {
+    return false
+  }
+  window.webContents.send(channel, ...args)
+  return true
+}
+
 /** Every open window, used to broadcast "the data on disk changed". */
 export function allWindows(): BrowserWindow[] {
   return BrowserWindow.getAllWindows()

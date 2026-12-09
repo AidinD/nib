@@ -22,7 +22,7 @@ import type { NativeImage } from 'electron'
 import { QUICK_ACCELERATOR } from '@shared/quick-record'
 import type { QuickResult, QuickStart, QuickState } from '@shared/quick-record'
 import { closeAllSavedBuffers, currentRecording, isSavingBuffer, stopRecording } from './recordings'
-import { createMainWindow, existingQuickWindow, mainWindows, quickRecordWindow } from './windows'
+import { createMainWindow, existingQuickWindow, mainWindows, quickRecordWindow, sendToPage } from './windows'
 import { listeningNow } from './replay'
 
 /** Whether the hotkey is ours. False when another program already holds it. */
@@ -174,7 +174,7 @@ async function toggleQuickPrompt(lookupTitle: (noteId: string) => Promise<string
     position(window)
     window.show()
     window.focus()
-    window.webContents.send('quick:reset', state)
+    sendToPage(window, 'quick:reset', state)
   }
   if (window.webContents.isLoading()) {
     window.webContents.once('did-finish-load', show)

@@ -30,6 +30,24 @@ import { fileURLToPath } from 'url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
+
+/*
+ * Only ever a scratch notebook.
+ *
+ * "The caller sets" NIB_DATA_DIR - and when the caller is a shell that carries
+ * the user's own, which points at the real notebook, this file used to start the
+ * app on it. It happened on 2026-12-09, four runs of a test that only opened and
+ * closed the window (nothing was written, by luck). test/e2e/run.mjs seeds and
+ * passes a scratch folder; anything else is refused.
+ */
+const dataDir = resolve(process.env.NIB_DATA_DIR ?? '')
+if ((process.env.NIB_DATA_DIR ?? '').trim() === '' || !dataDir.toLowerCase().startsWith(resolve(tmpdir()).toLowerCase())) {
+  console.error(
+    `Refusing to start: NIB_DATA_DIR (${process.env.NIB_DATA_DIR ?? 'unset'}) is not a scratch folder under ${tmpdir()}.\n` +
+      'Run through test/e2e/run.mjs, which seeds one.'
+  )
+  process.exit(2)
+}
 /*
  * The debugging port, overridable because it is shared ground.
  *
@@ -96,6 +114,15 @@ async function connect(webSocketUrl) {
       pending.delete(message.id)
       waiter(message)
     }
+  })
+  // A page that goes away - closed by the step itself - answers nothing more.
+  // Settle what it owed, or the call hangs with nothing left to keep Node up,
+  // and the run ends mid-script as if it had failed.
+  socket.addEventListener('close', () => {
+    for (const waiter of pending.values()) {
+      waiter({ error: { message: 'the page went away' } })
+    }
+    pending.clear()
   })
 
   const send = (method, params = {}) =>
@@ -457,9 +484,33 @@ try {
     await connection.send('Runtime.enable')
     return makePage(connection.send)
   }
-  const steps = (await import(`file://${resolve(stepsPath)}`)).default
-  await steps(page)
+  const module = await import(`file://${resolve(stepsPath)}`)
+  await module.default(page)
   socket.close()
+  /*
+   * A script that closes the app itself (`export const closes = true`) is
+   * checked for the app actually going. An uncaught exception in the main
+   * process shows a native dialog and the process stays up behind it - and
+   * nothing else would notice, because the page is gone either way.
+   */
+  if (module.closes === true) {
+    const quit = await new Promise((done) => {
+      if (child.exitCode !== null) return done(true)
+      const timer = setTimeout(() => done(false), 15000)
+      child.once('exit', () => {
+        clearTimeout(timer)
+        done(true)
+      })
+    })
+    if (!quit) {
+      throw new Error('the app did not quit after closing - a main-process error dialog keeps it up')
+    }
+    console.log(`  ok  the app quit on its own (exit code ${child.exitCode})`)
+    // What it left on disk, read with the app gone - the scratch notebook only.
+    if (typeof module.afterQuit === 'function') {
+      await module.afterQuit(process.env.NIB_DATA_DIR)
+    }
+  }
   console.log('\nSteps completed.')
 } catch (error) {
   failure = error

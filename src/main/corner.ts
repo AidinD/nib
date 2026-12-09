@@ -2,7 +2,7 @@ import { ipcMain, screen } from 'electron'
 import { CORNER_HEIGHT, CORNER_MARGIN, CORNER_WIDTH } from '@shared/corner'
 import type { CornerAction, CornerState } from '@shared/corner'
 import { currentRecording, isRecording, recordedSeconds } from './recordings'
-import { cornerBoxWindow, existingCornerWindow, mainWindows } from './windows'
+import { cornerBoxWindow, existingCornerWindow, mainWindows, sendToPage } from './windows'
 import { listeningNow } from './replay'
 import { inMainWindow } from './quick'
 
@@ -84,9 +84,7 @@ export function cornerHidden(): boolean {
 
 function tellMainWindows(): void {
   for (const window of mainWindows()) {
-    if (!window.isDestroyed()) {
-      window.webContents.send('corner:hidden', hidden)
-    }
+    sendToPage(window, 'corner:hidden', hidden)
   }
 }
 
@@ -101,10 +99,7 @@ function place(window: Electron.BrowserWindow): void {
 }
 
 function push(): void {
-  const window = existingCornerWindow()
-  if (window !== null) {
-    window.webContents.send('corner:state', state())
-  }
+  sendToPage(existingCornerWindow(), 'corner:state', state())
 }
 
 /** Bring the box in line with what is running now. Cheap; called on every change. */

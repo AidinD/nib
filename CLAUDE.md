@@ -118,7 +118,7 @@ guess that goes stale the moment a toolbar wraps - all three happened here on
 Two rules that come with it:
 
 - **Never kill processes by name.** The installed app's process is called `Nib`, so `Stop-Process -Name Nib` closes the app someone is working in. Kill only the PID you started; `e2e.mjs` does exactly that.
-- **Always point `NIB_DATA_DIR` at a scratch folder** for a test run, so a test never writes into real notes.
+- **Always point `NIB_DATA_DIR` at a scratch folder** for a test run, so a test never writes into real notes. `scripts/e2e.mjs` refuses to start otherwise, because a shell can carry the user's own NIB_DATA_DIR - run it through `node test/e2e/run.mjs <filter>`, which seeds one.
 
 ## Releases
 

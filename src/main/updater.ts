@@ -27,6 +27,7 @@
 import { appendFileSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { app, BrowserWindow } from 'electron'
+import { sendToPage } from './windows'
 // electron-updater is CommonJS, so a named ESM import does not work here - the
 // default export is the module and the pieces are destructured off it.
 import electronUpdater from 'electron-updater'
@@ -117,9 +118,7 @@ export function startUpdateChecks(): void {
     write('info', `update ${info.version} downloaded; waiting for a restart or a quit`)
     clearInterval(timer)
     for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed()) {
-        window.webContents.send('update:ready', info.version)
-      }
+      sendToPage(window, 'update:ready', info.version)
     }
   })
 

@@ -2,7 +2,7 @@ import { globalShortcut, ipcMain } from 'electron'
 import { BOOKMARK_ACCELERATOR, SAVE_ACCELERATOR } from '@shared/replay'
 import type { ReplayKeys, ReplayReport } from '@shared/replay'
 import { appendSavedBuffer, closeSavedBuffer, isRecording, openSavedBuffer } from './recordings'
-import { existingQuickWindow, mainWindows } from './windows'
+import { existingQuickWindow, mainWindows, sendToPage } from './windows'
 import { inMainWindow, setSavingInPage, showListeningIndicator } from './quick'
 import { cornerSaving, refreshCorner } from './corner'
 
@@ -70,9 +70,7 @@ export function updateReplayKeys(): void {
   showListeningIndicator(report.listening)
   refreshCorner()
   for (const window of mainWindows()) {
-    if (!window.isDestroyed()) {
-      window.webContents.send('replay:keys', { ...keys })
-    }
+    sendToPage(window, 'replay:keys', { ...keys })
   }
 }
 

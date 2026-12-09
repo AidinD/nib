@@ -483,6 +483,9 @@ Every requirement on the original list is now built. What is left is smaller:
     - **Transcription progress after a hotkey save**: the box should say
       "Transcribing…" and then "Transcript ready", and opening the note before
       then should say "transcribing…", never "click to transcribe".
+    - **Closing Nib** (0.25.3): no "A JavaScript error occurred in the main
+      process" dialog any more - 0.25.0 to 0.25.2 showed one on every close
+      (DECISIONS 2026-12-09). Check idle, while listening, and mid-recording.
 
 Everything else in the first version's scope is done: the three panes, the
 sidebar, the editor, persistence, inline images, sticky windows, drag and drop,

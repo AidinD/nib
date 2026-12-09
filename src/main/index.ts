@@ -43,6 +43,7 @@ import {
   allWindows,
   closeQuickWindow,
   existingCornerWindow,
+  sendToPage,
   closeStickyWindow,
   createMainWindow,
   existingQuickWindow,
@@ -89,9 +90,7 @@ function store(): NoteStorage {
 /** Broadcast that the data on disk changed, so every open window reloads. */
 function broadcastIndexChanged(): void {
   for (const window of allWindows()) {
-    if (!window.isDestroyed()) {
-      window.webContents.send('index:changed')
-    }
+    sendToPage(window, 'index:changed')
   }
 }
 
@@ -744,9 +743,7 @@ void app.whenReady().then(() => {
       return
     }
     for (const window of mainWindows()) {
-      if (!window.isDestroyed()) {
-        window.webContents.send('sticky:closed', noteId)
-      }
+      sendToPage(window, 'sticky:closed', noteId)
     }
   })
 

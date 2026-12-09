@@ -3,6 +3,67 @@
 Newest first.
 Each entry records the decision, what else was considered, and why the choice was made.
 
+## 2026-12-09 - Nothing is sent to a page that is gone: sendToPage (0.25.3)
+
+**What happened.** From 0.25.0 every close of Nib ended in a native dialog, "A
+JavaScript error occurred in the main process": `TypeError: Object has been
+destroyed`, from `send` in `updateReplayKeys`, called by `forgetListening`, called
+by a webContents 'destroyed' handler.
+
+**The cause.** The main window's 'destroyed' handler forgets the listening
+buffer (it lives in that page), which updates the keys, which tells every main
+window the new keys - the closing one included. As a window closes, its page is
+destroyed first, and 'destroyed' fires while `window.isDestroyed()` is still
+false. Every send in the main process guarded on the window, never on its page,
+so this one passed the guard and threw.
+
+Reproduced before fixing, by a close that waits for the app to quit (below):
+the packaged 0.25.2 failed closing idle and closing while listening; the dev
+build failed closing while listening, while recording, and while a buffer save
+was being written. The dev build closed idle cleanly before the fix, and why it
+differs from the packaged one there was not run down - both close cleanly after.
+
+**Decided.**
+
+- **What must always be true: a message from the main process goes to a page
+  only while that page is alive.** The owner is `sendToPage` in
+  `src/main/windows.ts`, which checks the window and its webContents and is
+  now the only `webContents.send` in the main process. `test/main-sends.test.mjs`
+  fails on any other.
+- **Not a try/catch around the send.** The throw was correct - something was
+  sending to a page that no longer existed - and swallowing it would also have
+  swallowed the next real mistake of that kind. A send to a page that is gone
+  has nobody to tell, so skipping it loses nothing; anything else that goes
+  wrong in a send still throws.
+- **The 'destroyed' handler stays** where it is. Forgetting the buffer when its
+  page goes is right; it was the send further down that was wrong, and fixing it
+  there covers every other path that ends in a send during a close (the corner
+  box's state, the hidden flag, index changes, the update notice).
+
+**How it is checked.** `export const closes = true` in a steps file makes the
+harness wait for the app to quit on its own after the steps close it, and fail
+if it does not - an uncaught main-process exception holds the process up behind
+its dialog, which nothing else would notice since the page is gone either way.
+`afterQuit(notebook)` then reads the scratch notebook from disk. Four scripts:
+
+- `close-idle` - nothing running.
+- `close-listening` - listening, the corner box up; the box goes with the app.
+- `close-recording` - a recording started while listening: its note has the
+  recording block, and the file holds the five seconds recorded.
+- `close-saving` - closed while a 20 s buffer save is being written: the close
+  waits for it, and the Inbox note and its 20 s file are there.
+
+Closing while listening without saving discards the buffer, as it always has:
+it is held in memory, and nothing was asked to be kept.
+
+**Two harness fixes came with it.** A CDP call left unanswered by a page that
+closed now fails instead of hanging; hanging let Node exit mid-script and look
+like a failure, one run in four. And `scripts/e2e.mjs` now refuses to start
+unless NIB_DATA_DIR is under the temp folder: a shell carrying the user's own
+NIB_DATA_DIR ran it against the real notebook four times on 2026-12-09, opening
+and closing the window only - nothing was written, checked by modification
+times. `test/e2e/run.mjs` is the way in.
+
 ## 2026-12-07 - The corner box takes real clicks: it may take focus (0.25.2)
 
 **What happened.** 0.25.1 installed, the box showed, and a click on it did not
