@@ -3,6 +3,100 @@
 Newest first.
 Each entry records the decision, what else was considered, and why the choice was made.
 
+## 2026-12-11 - The words go ahead of who said them (0.25.4)
+
+**The ask.** "voice separeringen tar väldigt lång tid. Tidigare fick man vänta på
+transkript som tog lång tid men nu behöver man även vänta på talseparationen
+som tar ännu längre tid". The block read "Recording · the words are done ·
+separating voices… about 5 min", and the transcript was not in the note.
+
+**Measured first**, on this machine (i5-9600K, six cores; RTX 3070), on
+synthetic two-channel calls made from Windows' TTS voices (scratch, never
+committed), Swedish model, each step alone and then both at once:
+
+| call   | words alone | separation alone | one after the other | side by side |
+|--------|-------------|------------------|---------------------|--------------|
+| 30 min | 304 s       | 342 s            | 646 s               | words 443 s, all 443 s |
+| 60 min | 418 s       | 575 s            | 993 s               | words 1252 s, all 1252 s |
+
+"Separation" is the levelled mix and sherpa-onnx with five threads, as a call
+runs it. In the app, the same 30-minute call in English, 0.25.3 and this change
+run back to back:
+
+| build  | words in the note | labels in the note | separation |
+|--------|-------------------|--------------------|------------|
+| 0.25.3 | 408 s             | 408 s              | 299 s      |
+| 0.25.4 | 109 s             | 411 s              | 302 s      |
+
+and in Swedish, this change: words at 197 s, labels at 672 s. The labels come
+when they always did; the words come five minutes sooner on a 30-minute call,
+and for the hour, by the measurement above, about nine and a half (418 s
+instead of 993).
+
+- **Did the separation get slower?** Not that anything shows. keel 0.1.29
+  (2026-11-16) is where keel's diarize module began, not a change to an older
+  one; what changed for calls is 0.24.22 (2026-12-01), which started separating
+  a call's voices at all, after its words. Before that a call's transcript was
+  labelled by channel and in the note when whisper finished. The wait is that
+  step, added - not the step getting slower.
+- **The estimate was wrong.** The page said a tenth of real time. In the app it
+  is 0.17 to 0.26 across five runs of the 30-minute call (299 to 475 s - the
+  spread is whatever else the machine was doing); outside it, 0.16 to 0.19. A
+  50-minute call said "about 5 min" and takes eight to thirteen.
+
+**Decided.**
+
+- **The words go to the note the moment whisper has them**, labelled by what is
+  known at once - the microphone side and the far side for a call, as before
+  0.24.22; nothing for a recording with one microphone - and the labelled
+  transcript replaces them when the separation is done. The owner is
+  `src/main/transcription.ts`, which sends `transcribe:words` between the two
+  halves; the renderer puts them in with `putTranscript` (lib/notes.ts), on
+  screen or on disk, marking the block `data-labels="pending"`.
+- **It replaces the wait-for-everything flow, which is removed** rather than
+  kept beside it: nothing about the result was worth waiting for that the
+  words-first flow does not also deliver, a few minutes later, in the same
+  place. A separation that finishes before the words - a short file, a
+  missing model - sends nothing early, so there is still only one answer when
+  there is nothing to wait for.
+- **The block says what is still coming**: "words ready, speakers still being
+  separated (~N min)", counting down from `SEPARATION_RATE` (0.3: the top of
+  the in-app range, rounded up), then "about a minute", then "taking longer
+  than estimated" - never sitting on "1 min".
+- **The separation's deadline is longer**: 120 s plus the length of the
+  recording, from half of it. Half was five times the old estimate and only
+  twice the real rate; it cost little while the words waited too, and now a
+  deadline that runs out costs only the labels.
+- **Never flashes broken.** The labelled transcript is put in place of the
+  early one in one step, keeping it open if it was opened; there is always
+  exactly one. Removed with its × in between, it stays removed - the labels do
+  not bring it back, and the block offers to transcribe again. Nothing else can
+  change it in between: a transcript is not editable text.
+- **A separation that fails keeps the early labels and says why**, the same
+  `callWhy` / `voicesWhy` as before. Nib closed in between keeps the words, and
+  the block says "Nib was closed before the speakers were separated"
+  (`forgetStaleTranscribing`).
+- **Not side by side.** The words are on the GPU and the separation on the
+  CPU, so running them together looked free; measured, it made the words late -
+  44% later for 30 minutes, three times later for an hour, and the hour's
+  everything later than one after the other. The separation's five threads take
+  the cores whisper feeds the GPU with. `SEPARATE_BESIDE_WORDS` keeps the
+  switch, off, because the answer belongs to the machine: one with more cores
+  should be measured, not assumed.
+
+**Not fixed here, found on the way.** On the 30-minute fixture a few of the
+owner's lines come out as a far-side voice (`v1`) - a few, the same
+lines on 0.25.3 and on this change, so it is the labelling, not the delivery.
+The 60-minute fixture on 2026-12-07 had none. A follow-up, with the fixture as
+the reproduction (scripts/make-call-fixture.mjs makes the short one; the timing
+ones were made the same way, scratch only).
+
+**Tests.** `call-voices.steps.mjs` checks the words going ahead - labelled by
+side, the block saying what is coming, exactly one transcript in the note the
+whole time, still open after the relabelling - and prints `words at` and
+`labels at`. `NIB_E2E_CALL_LANGUAGE=sv` times it in Swedish, and
+`NIB_E2E_LOG=1` keeps the app's `[nib]` lines in a run.mjs run.
+
 ## 2026-12-09 - Nothing is sent to a page that is gone: sendToPage (0.25.3)
 
 **What happened.** From 0.25.0 every close of Nib ended in a native dialog, "A

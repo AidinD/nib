@@ -22,11 +22,9 @@ import {
   sweepRecordings,
   writeImportedRecording
 } from './recordings'
-import { transcribe, whisperStatus } from 'keel/whisper'
-import { labelSegments } from 'keel/diarize'
-import { diarizeFile, voicesStatus } from './diarize'
-import { describeVerdict, logLabelling, mixFolder, readCallLevels, writeLevelledMix } from './call-levels'
-import { labelCall } from '@shared/call-voices'
+import { whisperStatus } from 'keel/whisper'
+import { voicesStatus } from './diarize'
+import { transcribeAndLabel } from './transcription'
 import { loadScreenshots, readGlossary, summarise } from './summary'
 import type { SummaryRequest } from './summary'
 import { NoteStorage } from './storage'
@@ -345,91 +343,6 @@ function registerIpc(): void {
     join(app.getPath('userData'), 'whisper')
   ]
 
-  /*
-   * A two-channel call, labelled by voice - see shared/call-voices.ts.
-   *
-   * After the words, like the one-microphone voices, and with every failure
-   * answered by keeping what whisper already labelled: the separation models may
-   * be missing, the file may be one channel (recorded before the recorder kept
-   * two), or no voice may be clearly the owner's. In each case the transcript is
-   * the channel-labelled one it always was, and the console and the level log say
-   * why.
-   */
-  type Transcribed = Awaited<ReturnType<typeof transcribe>>
-  const labelByVoice = async (
-    sender: Electron.WebContents,
-    path: string,
-    seconds: number,
-    result: Transcribed
-  ): Promise<Transcribed & { voices?: { count: number; took: number }; call?: { why: string } }> => {
-    if (!result.segments.some((segment) => segment.speaker !== undefined)) {
-      return result
-    }
-    /*
-     * Every way a two-channel call can end without relabelling says why: on the
-     * console, in the level log, and on the recording's block - the one a person
-     * sees. 0.24.22 fell back on the first real call it met and only the log
-     * knew. A one-channel file is not a call and gets no reason; whisper labels
-     * no sides in it, which is how it is recognised above.
-     */
-    let levels: Awaited<ReturnType<typeof readCallLevels>>
-    try {
-      levels = await readCallLevels(path)
-    } catch (error) {
-      const why = `the recording could not be read for its levels: ${error instanceof Error ? error.message : String(error)}`
-      console.log(`[nib] call kept channel labels: ${why}`)
-      return { ...result, call: { why } }
-    }
-    if (levels === null) {
-      return result
-    }
-    const measured = levels
-    const keep = async (why: string): Promise<Transcribed & { call: { why: string } }> => {
-      console.log(`[nib] call kept channel labels: ${why}`)
-      await logLabelling(path, measured, { voices: 0, mine: [], theirs: [], coherent: false, far: 0, why, leads: [] })
-      return { ...result, call: { why } }
-    }
-    const voicesReady = voicesStatus(whisperRoots())
-    if (!voicesReady.ready) {
-      return keep(`the voice models are not ready: ${voicesReady.why ?? 'no reason given'}`)
-    }
-    if (!sender.isDestroyed()) {
-      sender.send('transcribe:voices')
-    }
-    cornerWorking(path, 'Transcribed · separating voices…')
-    // Its own folder, emptied first: anything in it is a mix a run that died
-    // part-way left behind. See mixFolder.
-    const folder = mixFolder(path)
-    await fs.rm(folder, { recursive: true, force: true }).catch(() => undefined)
-    const mix = join(folder, `mix-${Date.now()}.wav`)
-    try {
-      const started = Date.now()
-      await writeLevelledMix(path, levels, mix)
-      const found = await diarizeFile(mix, seconds, whisperRoots())
-      const took = Math.round((Date.now() - started) / 1000)
-      if (!found.ok) {
-        return keep(found.why)
-      }
-      const placed = labelSegments(result.segments, found.turns)
-      const call = labelCall(placed.segments, levels)
-      console.log(`[nib] call in ${took}s: ${describeVerdict(call.verdict)}`)
-      await logLabelling(path, levels, call.verdict)
-      if (call.segments === null) {
-        return { ...result, call: { why: call.verdict.why ?? 'no reason given' } }
-      }
-      return {
-        ...result,
-        segments: call.segments,
-        ...(call.far >= 2 ? { voices: { count: call.far, took } } : {})
-      }
-    } catch (error) {
-      console.error('[nib] call labelling failed', error)
-      return keep(`the voice labelling failed: ${error instanceof Error ? error.message : String(error)}`)
-    } finally {
-      await fs.rm(mix, { force: true }).catch(() => undefined)
-    }
-  }
-
   ipcMain.handle('transcribe:status', (_event, language: 'sv' | 'en') =>
     whisperStatus(language, { roots: whisperRoots() })
   )
@@ -449,7 +362,7 @@ function registerIpc(): void {
       cornerWorking(path, 'Transcribing…')
       let finished = false
       try {
-        const done = await transcribeAndLabel(event, path, language, seconds, voices)
+        const done = await transcribeAndLabel(event.sender, { path, language, seconds, voices }, whisperRoots())
         finished = true
         return done
       } finally {
@@ -458,65 +371,6 @@ function registerIpc(): void {
     }
   )
 
-  async function transcribeAndLabel(
-    event: Electron.IpcMainInvokeEvent,
-    path: string,
-    language: 'sv' | 'en',
-    seconds: number,
-    voices: boolean | undefined
-  ) {
-    const result = await transcribe({
-      file: path,
-      language,
-      seconds,
-      roots: whisperRoots(),
-      onProgress: (fraction) => {
-        if (!event.sender.isDestroyed()) {
-          event.sender.send('transcribe:progress', fraction)
-        }
-        cornerWorking(path, `Transcribing… ${Math.round(fraction * 100)}%`)
-      }
-    })
-    if (voices !== true) {
-      return await labelByVoice(event.sender, path, seconds, result)
-    }
-
-    /*
-     * Who spoke, for a recording with one microphone - after the words, never
-     * instead of them.
-     *
-     * The transcript is already complete here, so nothing below can cost it:
-     * `diarizeFile` answers every failure with a reason rather than throwing,
-     * and the words come back either way - labelled, or unlabelled with the
-     * reason beside them. One voice is reported as one voice rather than as
-     * "Speaker 1" on every line, which would say something was told apart when
-     * nothing was.
-     */
-    if (!event.sender.isDestroyed()) {
-      event.sender.send('transcribe:voices')
-    }
-    cornerWorking(path, 'Transcribed · separating voices…')
-    const started = Date.now()
-    const found = await diarizeFile(path, seconds, whisperRoots())
-    const took = Math.round((Date.now() - started) / 1000)
-    if (!found.ok) {
-      console.log(`[nib] voices not separated after ${took}s: ${found.why}`)
-      return { ...result, voices: { count: 0, why: found.why, took } }
-    }
-    const labelled = labelSegments(result.segments, found.turns)
-    console.log(`[nib] ${labelled.voices} voice(s) in ${seconds}s of audio, separated in ${took}s`)
-    if (labelled.voices < 2) {
-      return {
-        ...result,
-        voices: {
-          count: labelled.voices,
-          why: labelled.voices === 0 ? 'no voice was found in it' : 'only one voice was heard',
-          took
-        }
-      }
-    }
-    return { ...result, segments: labelled.segments, voices: { count: labelled.voices, took } }
-  }
 
   /*
    * Bringing in a recording made somewhere else - a phone on the meeting table.

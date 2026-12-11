@@ -3353,6 +3353,52 @@ export function placeTranscript(root: HTMLElement, block: HTMLElement, transcrip
 }
 
 /**
+ * A transcript put after its recording's block - the words ahead of their
+ * labels (`early`), or a finished one.
+ *
+ * Words that go ahead are marked on the block (`data-labels="pending"`), and
+ * the finished transcript takes their place when it comes, folded or open as
+ * they were left - the person may be reading them. If they are gone by then,
+ * removed with their ×, that was an answer: the labels do not bring the words
+ * back, and the block offers to transcribe again. Returns whether a transcript
+ * is in place.
+ *
+ * See src/main/transcription.ts for why the words go ahead at all.
+ */
+export function putTranscript(
+  root: HTMLElement,
+  block: HTMLElement,
+  transcript: Element,
+  blockData: Record<string, string>,
+  early: boolean
+): boolean {
+  const ahead = block.dataset.labels === 'pending'
+  const inOrder = Array.from(root.querySelectorAll<HTMLElement>('[data-recording], [data-transcript]'))
+  const following = inOrder[inOrder.indexOf(block) + 1]
+  const previous = following !== undefined && following.hasAttribute('data-transcript') ? following : null
+  if (!early && ahead && previous === null) {
+    delete block.dataset.labels
+    block.dataset.state = 'recorded'
+    return false
+  }
+  if (previous !== null && previous.hasAttribute('open')) {
+    transcript.setAttribute('open', '')
+  }
+  placeTranscript(root, block, transcript)
+  block.dataset.state = 'transcribed'
+  if (early) {
+    block.dataset.labels = 'pending'
+    return true
+  }
+  delete block.dataset.labels
+  delete block.dataset.voicesWhy
+  for (const [key, value] of Object.entries(blockData)) {
+    block.dataset[key] = value
+  }
+  return true
+}
+
+/**
  * Write a finished transcript into a note's stored HTML.
  *
  * For the note that is NOT on screen. The renderer does this rather than the main
@@ -3368,7 +3414,8 @@ export function withTranscript(
   html: string,
   path: string,
   transcript: string,
-  blockData: Record<string, string> = {}
+  blockData: Record<string, string> = {},
+  early = false
 ): { html: string } | null {
   const root = document.createElement('div')
   root.innerHTML = sanitizeHtml(html)
@@ -3389,13 +3436,9 @@ export function withTranscript(
     return null
   }
 
-  placeTranscript(root, block, node)
-  block.dataset.state = 'transcribed'
   // What the voice separation found travels with the words, so a note patched
   // on disk says the same thing about its speakers as one patched on screen.
-  for (const [key, value] of Object.entries(blockData)) {
-    block.dataset[key] = value
-  }
+  putTranscript(root, block, node, blockData, early)
   return { html: sanitizeHtml(root.innerHTML) }
 }
 
@@ -3417,12 +3460,31 @@ export function withTranscript(
  */
 export function forgetStaleTranscribing(root: HTMLElement, running: Set<string>): boolean {
   let changed = false
+  const inOrder = Array.from(root.querySelectorAll<HTMLElement>('[data-recording], [data-transcript]'))
   for (const block of root.querySelectorAll<HTMLElement>('[data-recording]')) {
     const path = block.dataset.recording
-    if (block.dataset.state !== 'working' || (path !== undefined && running.has(path))) {
+    const stale = block.dataset.state === 'working' || block.dataset.labels === 'pending'
+    if (!stale || (path !== undefined && running.has(path))) {
       continue
     }
-    block.dataset.state = 'recorded'
+    /*
+     * Words that went ahead of their labels, and Nib closed before the labels
+     * came: the words are real and stay, labelled as they went ahead, and the
+     * block says why there is nothing better.
+     */
+    const following = inOrder[inOrder.indexOf(block) + 1]
+    if (following !== undefined && following.hasAttribute('data-transcript') && block.dataset.labels === 'pending') {
+      block.dataset.state = 'transcribed'
+      if (block.dataset.source === 'import') {
+        block.dataset.voices = '0'
+        block.dataset.voicesWhy = 'Nib was closed before the voices were separated'
+      } else {
+        block.dataset.callWhy = 'Nib was closed before the speakers were separated'
+      }
+    } else {
+      block.dataset.state = 'recorded'
+    }
+    delete block.dataset.labels
     changed = true
   }
   return changed

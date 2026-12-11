@@ -187,12 +187,25 @@ const api = {
   voicesStatus: (): Promise<{ ready: boolean; why?: string }> =>
     ipcRenderer.invoke('voices:status'),
 
-  /** Fired once, when the words are done and the voices are being separated. */
-  onTranscribeVoices: (handler: () => void): (() => void) => {
-    const listener = (): void => handler()
-    ipcRenderer.on('transcribe:voices', listener)
+  /*
+   * The words, ahead of their labels: fired once, when whisper is done and the
+   * voices are still being separated. `left` is the estimate, in seconds, of
+   * how long the labels will take. See src/main/transcription.ts.
+   */
+  onTranscribeWords: (
+    handler: (words: {
+      path: string
+      segments: { start: string; end: string; text: string; speaker?: string }[]
+      left: number
+    }) => void
+  ): (() => void) => {
+    const listener = (
+      _event: unknown,
+      words: { path: string; segments: { start: string; end: string; text: string; speaker?: string }[]; left: number }
+    ): void => handler(words)
+    ipcRenderer.on('transcribe:words', listener)
     return () => {
-      ipcRenderer.removeListener('transcribe:voices', listener)
+      ipcRenderer.removeListener('transcribe:words', listener)
     }
   },
 

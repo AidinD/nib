@@ -70,7 +70,7 @@ import {
   insertSummary,
   withSummary,
   notePrompts,
-  placeTranscript,
+  putTranscript,
   withTranscript,
   forgetStaleTranscribing,
   ownNotes,
@@ -1896,61 +1896,30 @@ export function Editor({
         showProgress(`${kind} · transcribing… ${Math.round(fraction * 100)}%`)
       )
       /*
-       * The second half, on the CPU. Measured at about a tenth of real time, so
-       * the estimate is worth saying: forty-five minutes of meeting is five of
-       * waiting, and a block that only says "separating" for five minutes looks
-       * stuck.
+       * A transcript into the note: on screen when the note is open, on disk
+       * when it is not.
+       *
+       * The block captured at the start is not where it goes: switching notes
+       * replaces the body's contents, so by now it may be a parentless node, and
+       * `after()` on one of those is a no-op that reports nothing. So the block
+       * is looked up again, and the note it belongs to decides the path.
+       *
+       * Off screen is the case that used to lose a whole transcription in
+       * silence, and it is not an edge: the reason to start one is to get on
+       * with the next note. Read immediately before writing rather than from
+       * anything cached, so a sticky window editing the same note is the one
+       * that loses a race here - and it loses a paragraph, not a meeting.
+       *
+       * Calls are chained, so the labelled transcript never lands on disk ahead
+       * of the words it replaces.
        */
-      const stopVoices = window.nib.onTranscribeVoices(() =>
-        showProgress(
-          `${kind} · the words are done · separating voices… about ${Math.max(1, Math.round(seconds / 600))} min`
-        )
-      )
-      const stopListening = (): void => {
-        stopProgress()
-        stopVoices()
-      }
-
-      try {
-        const result = await window.nib.transcribe({ path, language, seconds, voices })
-        stopListening()
-
+      const put = async (html: string, blockData: Record<string, string>, early: boolean): Promise<void> => {
         const holder = document.createElement('div')
-        holder.innerHTML = transcriptHtml(
-          result.segments,
-          Math.max(1, Math.round(seconds / 60)),
-          speakerNames(noteId),
-          result.voices === undefined ? undefined : { count: result.voices.count, names },
-          bookmarks
-        )
-        /*
-         * What became of the voices, for the block to say. Stored as attributes
-         * so a reload says it too, and set the same way on both paths below.
-         */
-        const blockData: Record<string, string> = {
-          ...(result.voices === undefined
-            ? {}
-            : result.voices.count >= 2
-              ? { voices: String(result.voices.count) }
-              : { voices: String(result.voices.count), voicesWhy: result.voices.why ?? 'only one voice was heard' }),
-          // Always set, empty when the voices were used, so a run that worked
-          // clears the reason an earlier run left - see applyRecordingBlocks.
-          callWhy: result.call?.why ?? ''
-        }
+        holder.innerHTML = html
         const transcript = holder.firstElementChild
         if (transcript === null) {
           return
         }
-
-        /*
-         * Where the words go now that minutes have passed.
-         *
-         * The block captured at the start is not the answer: switching notes
-         * replaces the body's contents, so it may be a parentless node by now and
-         * `after()` on one of those is a no-op that reports nothing. So the block
-         * is looked up again, and the note it belongs to decides which of two
-         * paths runs.
-         */
         const live = bodyRef.current
         const onScreen =
           live === null || loadedId.current !== noteId
@@ -1958,30 +1927,18 @@ export function Editor({
             : Array.from(live.querySelectorAll<HTMLElement>('[data-recording]')).find(
                 (candidate) => candidate.dataset.recording === path
               )
-
         if (live !== null && onScreen !== undefined) {
-          placeTranscript(live, onScreen, transcript)
-          onScreen.dataset.state = 'transcribed'
-          delete onScreen.dataset.voicesWhy
-          for (const [key, value] of Object.entries(blockData)) {
-            onScreen.dataset[key] = value
-          }
+          putTranscript(live, onScreen, transcript, blockData, early)
           applyRecordingBlocks(live)
           applyTranscriptBlocks(live)
+          if (early) {
+            // Still running: the block keeps saying what is still coming.
+            onScreen.dataset.state = 'working'
+            onScreen.textContent = progressShown.current.get(path) ?? onScreen.textContent
+          }
           onBodyInput()
           return
         }
-
-        /*
-         * The note is not on screen, so it is patched on disk instead.
-         *
-         * This is the case that used to lose a whole transcription in silence,
-         * and it is not an edge: a 35-minute meeting takes minutes to transcribe
-         * and the reason to start it is so you can get on with the next note.
-         * Read immediately before writing rather than from anything cached, so a
-         * sticky window editing the same note is the one that loses a race here -
-         * and it loses a paragraph, not a meeting.
-         */
         if (noteId === null) {
           return
         }
@@ -1989,7 +1946,7 @@ export function Editor({
         if (doc === null) {
           return
         }
-        const patched = withTranscript(doc.html, path, holder.innerHTML, blockData)
+        const patched = withTranscript(doc.html, path, holder.innerHTML, blockData, early)
         if (patched === null) {
           // The recording block is gone - deleted while whisper was running.
           // Nowhere to put the words, and inventing somewhere is worse.
@@ -2012,6 +1969,69 @@ export function Editor({
           alerts: extractAlerts(patched.html),
           links: extractLinks(patched.html)
         })
+      }
+      let writing: Promise<void> = Promise.resolve()
+
+      /*
+       * The words, ahead of their labels - see src/main/transcription.ts.
+       *
+       * In the note the moment whisper has them, labelled by what is known at
+       * once: the two sides of a call, or nothing for one microphone. The block
+       * says what is still coming and roughly how long, counting down, and says
+       * so when the estimate is overrun rather than sitting on "1 min".
+       */
+      let countdown: ReturnType<typeof setInterval> | undefined
+      const stopWords = window.nib.onTranscribeWords((words) => {
+        if (words.path !== path) {
+          return
+        }
+        const from = Date.now()
+        const say = (): void => {
+          const left = words.left - (Date.now() - from) / 1000
+          const when =
+            left >= 90 ? `~${Math.round(left / 60)} min` : left > 0 ? 'about a minute' : 'taking longer than estimated'
+          showProgress(`${kind} · words ready, speakers still being separated (${when})`)
+        }
+        say()
+        countdown = setInterval(say, 15000)
+        const html = transcriptHtml(words.segments, Math.max(1, Math.round(seconds / 60)), speakerNames(noteId), undefined, bookmarks)
+        writing = writing
+          .then(() => put(html, {}, true))
+          .catch((error: unknown) => console.error('[nib] the words could not go ahead', error))
+      })
+      const stopListening = (): void => {
+        stopProgress()
+        stopWords()
+        clearInterval(countdown)
+      }
+
+      try {
+        const result = await window.nib.transcribe({ path, language, seconds, voices })
+        stopListening()
+
+        const html = transcriptHtml(
+          result.segments,
+          Math.max(1, Math.round(seconds / 60)),
+          speakerNames(noteId),
+          result.voices === undefined ? undefined : { count: result.voices.count, names },
+          bookmarks
+        )
+        /*
+         * What became of the voices, for the block to say. Stored as attributes
+         * so a reload says it too, and set the same way on both paths.
+         */
+        const blockData: Record<string, string> = {
+          ...(result.voices === undefined
+            ? {}
+            : result.voices.count >= 2
+              ? { voices: String(result.voices.count) }
+              : { voices: String(result.voices.count), voicesWhy: result.voices.why ?? 'only one voice was heard' }),
+          // Always set, empty when the voices were used, so a run that worked
+          // clears the reason an earlier run left - see applyRecordingBlocks.
+          callWhy: result.call?.why ?? ''
+        }
+        writing = writing.then(() => put(html, blockData, false))
+        await writing
 
         /*
          * The audio stays on disk.

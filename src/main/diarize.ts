@@ -31,11 +31,14 @@ function threads(): number {
 
 /**
  * Long enough for the slowest machine this is likely to meet, short enough that
- * a hung process does not hold a block at "separating voices" for ever. The
- * measured rate is about a tenth of real time, so this allows five times that.
+ * a hung process does not hold a block at "separating" for ever. The rate
+ * measured in the app on 2026-12-11 is about a quarter of real time, so this
+ * allows four times that. It was twice that rate, which was tight but cost
+ * little while the words waited too; now the words are in the note first, and
+ * a deadline that runs out only costs the labels, so it errs long.
  */
 function deadline(seconds: number): number {
-  return (120 + seconds * 0.5) * 1000
+  return (120 + seconds) * 1000
 }
 
 export function voicesStatus(roots: string[]): { ready: boolean; why?: string } {
@@ -43,8 +46,16 @@ export function voicesStatus(roots: string[]): { ready: boolean; why?: string } 
   return status.ready ? { ready: true } : { ready: false, why: status.why }
 }
 
-/** Separate the voices in a 16 kHz mono WAV. Never rejects. */
-export function diarizeFile(file: string, seconds: number, roots: string[]): Promise<VoicesResult> {
+/**
+ * Separate the voices in a 16 kHz mono WAV. Never rejects. `stop` ends the
+ * process early - the words it was for failed - and answers why.
+ */
+export function diarizeFile(
+  file: string,
+  seconds: number,
+  roots: string[],
+  stop?: AbortSignal
+): Promise<VoicesResult> {
   const status = diarizeStatus({ roots })
   if (!status.ready) {
     return Promise.resolve({ ok: false, why: status.why })
@@ -81,6 +92,17 @@ export function diarizeFile(file: string, seconds: number, roots: string[]): Pro
     child.on('exit', (code) => {
       finish({ ok: false, why: `the voice separation stopped unexpectedly (exit ${code})` })
     })
+    if (stop !== undefined) {
+      const halt = (): void => {
+        child.kill()
+        finish({ ok: false, why: 'the separation was stopped' })
+      }
+      if (stop.aborted) {
+        halt()
+        return
+      }
+      stop.addEventListener('abort', halt, { once: true })
+    }
     child.postMessage({ file, config: diarizeConfig(status, threads()) })
   })
 }

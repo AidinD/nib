@@ -15,7 +15,12 @@
  *   - every owner line is the owner's - including the bad stretch, where
  *     whisper's channel test says the far side;
  *   - the two far voices are two speakers, each line on the right one;
- *   - the level log was written, with what the labeller decided.
+ *   - the level log was written, with what the labeller decided;
+ *   - the words came first: in the note, labelled by side, while the block
+ *     says the speakers are still being separated - and once there, the
+ *     transcript was never missing and stayed open through the relabelling.
+ *     Timings are printed (`words at`, `labels at`); a short fixture can be
+ *     separated before whisper is done, and then there is nothing to go ahead.
  */
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -55,6 +60,8 @@ export default async (page) => {
     return
   }
   const schedule = JSON.parse(readFileSync(join(dir, 'schedule.json'), 'utf-8'))
+  // English by default; NIB_E2E_CALL_LANGUAGE=sv times it the way the owner's calls run.
+  const language = (process.env.NIB_E2E_CALL_LANGUAGE ?? 'en').trim() || 'en'
 
   // Into this run's scratch userData, named the way the recorder names a file.
   const recordings = join(tmpdir(), `nib-e2e-${process.pid}`, 'recordings')
@@ -65,7 +72,7 @@ export default async (page) => {
   await page.waitFor(`document.querySelector('.card') !== null`)
   await page.eval(`
     const doc = await window.nib.readNote('note-e2e')
-    const block = '<div data-recording="${path.replace(/\\/g, '\\\\\\\\')}" data-seconds="${schedule.seconds}" data-language="en" data-state="recorded"></div><p><br></p>'
+    const block = '<div data-recording="${path.replace(/\\/g, '\\\\\\\\')}" data-seconds="${schedule.seconds}" data-language="${language}" data-state="recorded"></div><p><br></p>'
     await window.nib.writeNote({ ...doc, html: doc.html + block })
     return true`)
   // The note is already open from the check above; a reload reads it from disk again.
@@ -76,8 +83,40 @@ export default async (page) => {
 
   const started = Date.now()
   await page.eval(`document.querySelector('.doc-body [data-recording][data-state="recorded"]').click(); return true`)
-  await page.waitFor(`document.querySelector('.doc-body [data-transcript]') !== null`, 'the transcript', 900)
-  console.log(`  transcribed and labelled in ${Math.round((Date.now() - started) / 1000)}s`)
+  await page.waitFor(`document.querySelector('.doc-body [data-transcript]') !== null`, 'the transcript', 3600)
+  const wordsAt = Math.round((Date.now() - started) / 1000)
+  const early = await page.eval(`
+    const block = document.querySelector('.doc-body [data-recording]:not([data-state="transcribed"])') ?? document.querySelector('.doc-body [data-recording][data-labels]')
+    const t = document.querySelector('.doc-body [data-transcript]')
+    return {
+      ahead: block?.dataset.labels === 'pending',
+      text: block?.textContent ?? '',
+      sides: [...new Set([...t.querySelectorAll('[data-speaker]')].map((s) => s.dataset.speaker))]
+    }`)
+  if (early.ahead) {
+    check(/words ready, speakers still being separated \(/.test(early.text), `the block says what is still coming: "${early.text}"`)
+    check(early.sides.every((side) => side === 'mine' || side === 'theirs'), `the words went ahead labelled by side (${early.sides})`)
+    // Read with it open, as a person would, and watch it until the labels land.
+    await page.eval(`document.querySelector('.doc-body [data-transcript]').open = true; return true`)
+    let missing = 0
+    let closed = 0
+    while (await page.eval(`return document.querySelector('.doc-body [data-recording][data-labels="pending"]') !== null`)) {
+      const seen = await page.eval(`
+        const all = document.querySelectorAll('.doc-body [data-transcript]')
+        return { count: all.length, open: all[0]?.open === true }`)
+      if (seen.count !== 1) missing++
+      if (!seen.open) closed++
+      if ((Date.now() - started) / 1000 > 3600) throw new Error('the labels never came')
+      await page.sleep(250)
+    }
+    check(missing === 0, 'one transcript in the note the whole time the speakers were separated')
+    check(closed === 0 && (await page.eval(`return document.querySelector('.doc-body [data-transcript]').open`)), 'and it stayed open through the relabelling')
+  } else {
+    console.log('  (the separation was done before the words, so nothing went ahead)')
+  }
+  await page.waitFor(`document.querySelector('.doc-body [data-recording]')?.dataset.state === 'transcribed' && document.querySelector('.doc-body [data-recording]:not([data-state="transcribed"])') === null`, 'labelled', 3600)
+  const labelsAt = Math.round((Date.now() - started) / 1000)
+  console.log(`  timing: words at ${wordsAt}s, labels at ${labelsAt}s`)
 
   // Each line, with the label it is under (a label is printed only when it changes).
   const lines = await page.eval(`
@@ -98,7 +137,10 @@ export default async (page) => {
 
   const owner = scored.filter((line) => line.who === 'owner')
   check(owner.length > 0 && owner.every((line) => line.label === 'mine'), `every owner line is the owner's (${owner.map((l) => l.label).join(',')})`)
-  check(owner.some((line) => line.bad), 'including lines in the stretch where the channel went wrong')
+  // A fixture made for timing has no bad stretch to score.
+  if (schedule.turns.some((turn) => turn.bad)) {
+    check(owner.some((line) => line.bad), 'including lines in the stretch where the channel went wrong')
+  }
 
   const far = (who) => [...new Set(scored.filter((line) => line.who === who).map((line) => line.label))]
   const a = far('a')

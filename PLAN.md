@@ -486,6 +486,12 @@ Every requirement on the original list is now built. What is left is smaller:
     - **Closing Nib** (0.25.3): no "A JavaScript error occurred in the main
       process" dialog any more - 0.25.0 to 0.25.2 showed one on every close
       (DECISIONS 2026-12-09). Check idle, while listening, and mid-recording.
+    - **Words before speakers** (0.25.4): after a call, the transcript should be
+      in the note when whisper is done, labelled Jag / the far side, while the
+      block says "words ready, speakers still being separated (~N min)"; the
+      voice labels replace it minutes later without it folding or jumping
+      (DECISIONS 2026-12-11). Open follow-up: a few owner lines labelled as a
+      far voice on a 30-minute synthetic call - on 0.25.3 too.
 
 Everything else in the first version's scope is done: the three panes, the
 sidebar, the editor, persistence, inline images, sticky windows, drag and drop,

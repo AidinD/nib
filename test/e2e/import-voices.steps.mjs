@@ -43,8 +43,8 @@ export default async (page) => {
 
   // Transcribed and separated, without a second click - the words first, then the voices.
   await page.waitFor(
-    `document.querySelector('[data-source="import"]')?.textContent.includes('separating voices')`,
-    'words done, separating voices',
+    `document.querySelector('[data-source="import"]')?.textContent.includes('speakers still being separated')`,
+    'words ready, speakers still being separated',
     900
   )
   const words = (Date.now() - started) / 1000
