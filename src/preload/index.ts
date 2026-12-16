@@ -21,6 +21,10 @@ const api = {
   /** Returns the `edited` timestamp the main process stamped on the file. */
   writeNote: (doc: NoteDoc): Promise<number> => ipcRenderer.invoke('note:write', doc),
   deleteNote: (id: string): Promise<void> => ipcRenderer.invoke('note:delete', id),
+  /** Write a deleted note back from the main process's hold - false once it has let it go. */
+  restoreNote: (id: string): Promise<boolean> => ipcRenderer.invoke('note:restore', id),
+  /** The note's Undo has expired: the main process may let its text go. */
+  forgetNote: (id: string): Promise<void> => ipcRenderer.invoke('note:forget', id),
 
   readDrawing: (id: string): Promise<DrawingDoc | null> => ipcRenderer.invoke('drawing:read', id),
   writeDrawing: (doc: DrawingDoc): Promise<void> => ipcRenderer.invoke('drawing:write', doc),

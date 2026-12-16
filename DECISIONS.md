@@ -3,6 +3,64 @@
 Newest first.
 Each entry records the decision, what else was considered, and why the choice was made.
 
+## 2026-12-16 - Undo after every delete, and no question before deleting a note (0.25.5)
+
+**The ask.** "behöver en bekräftelseprompt på delete så man inte råkar ta bort
+något, alternativt en undo".
+
+**What was there.** Every delete already asked first, in the app's own dialog
+with Cancel focused: a note, a category (saying how many notes and
+sub-categories go with it), a sub-category, a tag. Templates asked inline; the
+transcript's ×, throwing the audio away and trimming a recording asked in the
+editor's. And every one said "deleted for good", which for a note was true: the
+file was unlinked on the click, and five seconds later the asset sweep took any
+image only that note used. So the protection asked for was in place, and the
+accident happened through it - which is what a confirmation on every delete
+turns into: a second click made by habit.
+
+**Decided.**
+
+- **Undo after every delete** that the sidebar or the list makes: a note, a
+  category with everything in it, a sub-category, a tag. "Deleted <title>",
+  an Undo button and Ctrl+Z, for eight seconds, with a bar running out. Undo
+  puts it back exactly: in the same place in its list, in its sub-category,
+  with its file back byte for byte, its images, its pin, and open again if it
+  was open. `lib/undo.ts` takes what goes out of the index with its position
+  and puts it back into the index as it is now, so whatever changed in the
+  seconds between is kept.
+- **The file is held in memory, not in a trash folder.** `deleteNote`
+  (storage.ts) still takes the file off disk at once - a deleted note should be
+  gone from the synced folder on every machine - and keeps its text in the
+  main process until the renderer says the undo has expired (a 60 s timer is
+  the backstop). Nothing deleted lingers on disk or in the sync, and a Nib that
+  quits inside the eight seconds has deleted the note, which is what was asked.
+  The asset sweep counts a held note as referring to its images; without that,
+  the sweep five seconds after a delete took them before Undo could bring the
+  note back. Recordings needed nothing: they are swept at startup only.
+- **No question before deleting a note** any more. It is the delete made most
+  often, the one a confirmation trains people to click through, and the one
+  the undo covers completely.
+- **A category still asks first**, and so do a sub-category and a tag. The
+  category's question is the one place the app says something worth reading
+  before deciding - how many notes and sub-categories go with it - and it now
+  ends by saying Undo brings them back. The other two are rare and say what
+  happens to the notes; they keep their question and get the undo as well.
+- **Ctrl+Z only outside the editor.** Inside it, Ctrl+Z is the editor's own undo,
+  and a note coming back while a sentence is being corrected would be the wrong
+  surprise; the button works from anywhere.
+- **Unchanged**: templates (their inline question, nothing to undo with), and
+  the editor's own deletes - the transcript's ×, throwing the audio away,
+  trimming - which keep their questions. Throwing audio away is the one
+  delete in the app that cannot be undone, and its question says so.
+
+**Tests.** `test/undo.test.mjs` - positions, sub-categories, what changed in
+between, nowhere left to put it. `test/e2e/undo.steps.mjs` - a note deleted
+and brought back by the button after the sweep has run, file byte for byte and
+its image still there; a category asked about and brought back by Ctrl+Z with
+its sub-category and notes in order; the open note opened again; and a delete
+left alone - the offer gone after eight seconds, Ctrl+Z then doing nothing, the
+image swept.
+
 ## 2026-12-11 - The words go ahead of who said them (0.25.4)
 
 **The ask.** "voice separeringen tar väldigt lång tid. Tidigare fick man vänta på

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Category, NibIndex, NoteFlag, NoteKind, NoteMeta, Scope, SubCategory, Tag, Template } from '@shared/types'
 import { NOTE_COLORS } from '@shared/types'
 import { newId } from './notes'
+import { putBack } from './undo'
+import type { Taken } from './undo'
 
 const EMPTY: NibIndex = { version: 1, categories: [], tags: [], templates: [] }
 
@@ -139,6 +141,8 @@ export interface NibOps {
   deleteTag: (tagId: string) => void
   /** Put the tag on the note, or take it off. */
   toggleNoteTag: (noteId: string, tagId: string) => void
+  /** Undo a delete: what it took, back where it was - see lib/undo.ts. */
+  putBack: (taken: Taken) => void
 }
 
 const SCOPE_CYCLE: Scope[] = ['', 'W', 'P']
@@ -481,6 +485,8 @@ function useNibOps(mutate: (change: (current: NibIndex) => NibIndex) => void): N
      */
     deleteTag: (tagId) =>
       mutate((index) => ({ ...index, tags: index.tags.filter((tag) => tag.id !== tagId) })),
+
+    putBack: (taken) => mutate((index) => putBack(index, taken).index),
 
     toggleNoteTag: (noteId, tagId) =>
       mutate((index) =>

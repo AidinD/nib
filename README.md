@@ -23,7 +23,7 @@ things are the way they are.
 - **Local-first**: one folder of plain JSON files, no server, and it syncs by living in a synced folder.
 - **Archive a note**: out of the way, not gone. An archived note leaves every list, every count and the alert strip, keeps its file and its category, and comes back from the Archive row in one click. Search leaves the archive alone - unless it holds matches you are not being shown, in which case it says so and offers them.
 - **Meetings, transcribed locally**: record a call (your microphone and the machine's output on separate channels, so the transcript knows which side spoke), or import a recording made on a phone in the room, whose voices are told apart on this machine and can be renamed. whisper and the voice models run locally; only the optional summary goes to Claude.
-- **Nothing deletes without asking**: notes, categories and sub-categories all confirm first, in the app's own dialog, which says what goes with it - a category takes its sub-categories and every note inside them, a sub-category takes nothing.
+- **Every delete can be undone**: "Deleted <title>" with Undo (or Ctrl+Z outside the editor) for eight seconds, putting it back exactly where it was. A note goes at once; a category, a sub-category or a tag asks first, in the app's own dialog, which says what goes with it - a category takes its sub-categories and every note inside them, a sub-category takes nothing.
 
 ## Running it
 

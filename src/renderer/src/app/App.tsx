@@ -23,6 +23,9 @@ import { HotkeyStrip } from './HotkeyStrip'
 import { Launcher } from './Launcher'
 import { PracticeStrip } from './PracticeStrip'
 import { ConfirmModal } from './ConfirmModal'
+import { UNDO_SECONDS, UndoToast } from './UndoToast'
+import { heldNoteIds, putBack, takeCategory, takeNote, takeSub, takeTag, takenLabel } from '../lib/undo'
+import type { Taken } from '../lib/undo'
 import { Editor } from './Editor'
 import type { RecordingControl } from './Editor'
 import { INBOX_NAME, findInbox, quickTitle } from '@shared/quick-record'
@@ -102,20 +105,20 @@ function plural(count: number, one: string, many: string): string {
 function deleteMessage(pending: NonNullable<PendingDelete>): string {
   if (pending.kind === 'note') {
     const title = pending.note.title.trim()
-    return `"${title.length > 0 ? title : 'Untitled'}" and its text will be deleted for good.`
+    return `"${title.length > 0 ? title : 'Untitled'}" and its text will be deleted.`
   }
   if (pending.kind === 'category') {
     const noteCount = pending.category.notes.length
     const subCount = pending.category.subs.length
     if (noteCount === 0 && subCount === 0) {
-      return `"${pending.category.name}" will be deleted for good.`
+      return `"${pending.category.name}" will be deleted. Undo brings it back for a few seconds after.`
     }
     const notes = plural(noteCount, 'note', 'notes')
     const contents =
       subCount > 0 ? `${plural(subCount, 'sub-category', 'sub-categories')} and ${notes}` : notes
     const archived = pending.category.notes.filter((note) => note.archived).length
     const aside = archived > 0 ? `, ${archived} of them archived,` : ''
-    return `"${pending.category.name}" and the ${contents} inside it${aside} will be deleted for good.`
+    return `"${pending.category.name}" and the ${contents} inside it${aside} will be deleted. Undo brings it all back for a few seconds after.`
   }
   if (pending.kind === 'tag') {
     // Worth saying out loud, because it is the opposite of what deleting
@@ -145,9 +148,16 @@ export function App(): React.JSX.Element {
   // Set when arriving from the alert strip: the editor scrolls to this block and
   // flashes it once, then clears the request.
   const [focusAlertId, setFocusAlertId] = useState<string | null>(null)
-  // The deletion waiting to be confirmed. Deleting a category or a note cannot
-  // be undone, and all three used to happen on one stray click.
+  /*
+   * The deletion waiting to be confirmed - a category, a sub-category or a tag.
+   * A note is deleted at once and offered back instead: see lib/undo.ts. A
+   * category keeps the question because it is the one place it says something
+   * worth reading first - how many notes and sub-categories go with it.
+   */
   const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null)
+  /** The last delete, while it can still be taken back - see UndoToast. */
+  const [undo, setUndo] = useState<{ id: number; label: string; taken: Taken; active: string | null } | null>(null)
+  const undoRef = useRef<{ taken: Taken; timer: ReturnType<typeof setTimeout> } | null>(null)
   /** The note being turned into a template, while the dialog is up. */
   const [savingTemplate, setSavingTemplate] = useState<NoteMeta | null>(null)
   /** Its body, read once the dialog opens. Null while the read is in flight. */
@@ -367,6 +377,67 @@ export function App(): React.JSX.Element {
     }
     setActiveNoteId(id)
     return id
+  }
+
+  /*
+   * Undo after a delete.
+   *
+   * One at a time: a second delete lets the first go, as the toast for it is
+   * replaced. Letting go tells the main process it may drop the files it was
+   * holding; nothing else happens, because the delete already did.
+   */
+  const letUndoGo = (): void => {
+    const current = undoRef.current
+    if (current === null) {
+      return
+    }
+    clearTimeout(current.timer)
+    undoRef.current = null
+    setUndo(null)
+    for (const id of heldNoteIds(current.taken)) {
+      void window.nib.forgetNote(id)
+    }
+  }
+  const offerUndo = (taken: Taken | null): void => {
+    letUndoGo()
+    if (taken === null) {
+      return
+    }
+    const timer = setTimeout(letUndoGo, UNDO_SECONDS * 1000)
+    undoRef.current = { taken, timer }
+    setUndo({ id: Date.now(), label: takenLabel(taken), taken, active: activeNoteId })
+  }
+  const undoDelete = async (): Promise<void> => {
+    const current = undoRef.current
+    const shown = undo
+    if (current === null || shown === null) {
+      return
+    }
+    clearTimeout(current.timer)
+    undoRef.current = null
+    setUndo(null)
+    // The files first: a row back in the list without its file would open empty.
+    for (const id of heldNoteIds(current.taken)) {
+      if (!(await window.nib.restoreNote(id))) {
+        console.error(`[nib] undo: the note ${id} was no longer held`)
+      }
+    }
+    if (!putBack(index, current.taken).restored) {
+      console.error('[nib] undo: there was nowhere left to put it back')
+      return
+    }
+    ops.putBack(current.taken)
+    // Pinned notes were unpinned on screen by the delete; their pin is back.
+    const notes =
+      current.taken.kind === 'note' ? [current.taken.note] : current.taken.kind === 'category' ? current.taken.category.notes : []
+    for (const note of notes) {
+      if (note.pinned && !note.archived) {
+        await window.nib.openSticky(note.id)
+      }
+    }
+    if (shown.active !== null && notes.some((note) => note.id === shown.active)) {
+      setActiveNoteId(shown.active)
+    }
   }
 
   const deleteNote = async (note: NoteMeta): Promise<void> => {
@@ -604,17 +675,25 @@ export function App(): React.JSX.Element {
       return
     }
     if (pending.kind === 'note') {
+      const taken = takeNote(index, pending.note.id)
       await deleteNote(pending.note)
+      offerUndo(taken)
     } else if (pending.kind === 'category') {
+      const taken = takeCategory(index, pending.category.id)
       await deleteCategory(pending.category)
+      offerUndo(taken)
     } else if (pending.kind === 'tag') {
+      const taken = takeTag(index, pending.tagId)
       ops.deleteTag(pending.tagId)
       // The list you were looking at just stopped existing.
       if (selection.kind === 'tag' && selection.tagId === pending.tagId) {
         setSelection({ kind: 'all' })
       }
+      offerUndo(taken)
     } else {
+      const taken = takeSub(index, pending.categoryId, pending.subId)
       ops.deleteSub(pending.categoryId, pending.subId)
+      offerUndo(taken)
     }
   }
 
@@ -1058,7 +1137,11 @@ export function App(): React.JSX.Element {
                 }
           }
           onDeleteTemplate={(templateId) => ops.deleteTemplate(templateId)}
-          onDelete={(note) => setPendingDelete({ kind: 'note', note })}
+          onDelete={(note) => {
+            // No question first: the toast offers it back - see lib/undo.ts.
+            const taken = takeNote(index, note.id)
+            void deleteNote(note).then(() => offerUndo(taken))
+          }}
           onArchive={(note) => void archiveNote(note)}
           archivedHits={archived}
           includeArchived={includeArchived}
@@ -1203,6 +1286,8 @@ export function App(): React.JSX.Element {
           onCancel={() => setPendingAudio(null)}
         />
       )}
+
+      {undo !== null && <UndoToast key={undo.id} label={undo.label} onUndo={() => void undoDelete()} />}
 
       {pendingDelete !== null && (
         <ConfirmModal

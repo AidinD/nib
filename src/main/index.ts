@@ -238,6 +238,12 @@ function registerIpc(): void {
     await store().deleteNote(id)
     scheduleSweep()
   })
+  // Undo after a delete - see `deleteNote` in storage.ts.
+  ipcMain.handle('note:restore', (_event, id: string) => store().restoreNote(id))
+  ipcMain.handle('note:forget', (_event, id: string) => {
+    store().forgetNote(id)
+    scheduleSweep()
+  })
 
   ipcMain.handle('drawing:read', (_event, id: string) => store().readDrawing(id))
   ipcMain.handle('drawing:write', (_event, doc: DrawingDoc) => store().writeDrawing(doc))

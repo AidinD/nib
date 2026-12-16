@@ -85,6 +85,9 @@ function normalizeScope(value: unknown): Scope {
 const MAX_ALERTS_PER_NOTE = 24
 const MAX_ALERT_TEXT = 160
 
+/** How long a deleted note is held for its undo at most - the toast shows for eight seconds. */
+const HELD_MS = 60 * 1000
+
 function normalizeAlerts(raw: unknown): AlertMeta[] {
   if (!Array.isArray(raw)) {
     return []
@@ -456,13 +459,55 @@ export class NoteStorage {
     })
   }
 
+  /**
+   * Deleted notes, held for their undo.
+   *
+   * A delete takes the file off disk at once - the notebook is a synced folder,
+   * and a note that is gone should be gone on every machine - but keeps what it
+   * said here, in memory, so Undo can write it back exactly. In memory rather
+   * than in a trash folder: nothing deleted lingers on disk or in the sync, and
+   * a Nib that quits inside the window has deleted the note for good, which is
+   * what was asked. The renderer forgets each one when its Undo expires; the
+   * timer is the backstop for a renderer that never says.
+   *
+   * See src/renderer/src/lib/undo.ts for the index's half.
+   */
+  private readonly held = new Map<string, { raw: string; timer: NodeJS.Timeout }>()
+
   /** Deleting a note with no file on disk is a success, not an error. */
   async deleteNote(id: string): Promise<void> {
+    const raw = await fs.readFile(this.notePath(id), 'utf-8').catch(() => null)
     await fs.unlink(this.notePath(id)).catch((error) => {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         throw error
       }
     })
+    if (raw !== null) {
+      this.forgetNote(id)
+      const timer = setTimeout(() => this.held.delete(id), HELD_MS)
+      timer.unref()
+      this.held.set(id, { raw, timer })
+    }
+  }
+
+  /** Write a deleted note back, as it was. False when it is no longer held. */
+  async restoreNote(id: string): Promise<boolean> {
+    const held = this.held.get(id)
+    if (held === undefined) {
+      return false
+    }
+    await writeFileAtomic(this.notePath(id), held.raw)
+    this.forgetNote(id)
+    return true
+  }
+
+  /** Let a deleted note go: its Undo has expired. */
+  forgetNote(id: string): void {
+    const held = this.held.get(id)
+    if (held !== undefined) {
+      clearTimeout(held.timer)
+      this.held.delete(id)
+    }
   }
 
   /**
@@ -485,11 +530,18 @@ export class NoteStorage {
     const referencedAssets = new Set<string>()
     const referencedDrawings = new Set<string>()
 
-    for (const file of noteFiles) {
-      if (!file.endsWith('.json')) {
-        continue
-      }
-      const raw = await fs.readFile(join(this.notesDir, file), 'utf-8').catch(() => '')
+    /*
+     * A note held for its undo still refers to its images: the sweep runs five
+     * seconds after a delete, inside the undo, and an image older than the
+     * grace period that only the deleted note used would be gone by the time
+     * Undo brought the note back.
+     */
+    const held = Array.from(this.held.values(), (entry) => entry.raw)
+    const texts = noteFiles
+      .filter((file) => file.endsWith('.json'))
+      .map((file) => () => fs.readFile(join(this.notesDir, file), 'utf-8').catch(() => ''))
+    for (const read of [...texts, ...held.map((raw) => () => Promise.resolve(raw))]) {
+      const raw = await read()
       for (const match of raw.matchAll(/nib-asset:\/\/asset\/([A-Za-z0-9_.-]+)/g)) {
         referencedAssets.add(match[1])
       }
