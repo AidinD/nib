@@ -12,6 +12,7 @@ import { ImportPanel } from './ImportPanel'
 import { VoiceRename } from './VoiceRename'
 import { SummaryPanel, SUMMARY_MODELS } from './SummaryPanel'
 import type { SummarySource } from './SummaryPanel'
+import { SignedOutNotice } from './SignedOutNotice'
 import { conversationOf, guessConversation } from '@shared/conversation'
 import type { ConversationKind } from '@shared/conversation'
 import type { Language } from './RecordPanel'
@@ -444,6 +445,18 @@ export function Editor({
   )
   const [summaryError, setSummaryError] = useState<string | null>(null)
   /*
+   * Set when the summary failed because Claude Code is signed out: what to ask
+   * again once the notice's Sign in has gone through. Keyed to the note that
+   * asked, so a sign-in finished after moving to another note summarises
+   * nothing - the notice is gone with the note anyway.
+   */
+  const [summaryRetry, setSummaryRetry] = useState<{
+    noteId: string
+    source: SummarySource
+    model: string
+    conversationKind: ConversationKind
+  } | null>(null)
+  /*
    * `noteId` is the note the recording was started in, and where it goes when
    * it stops - whatever is open by then. Before, the block went into the note
    * on screen at Stop, so leaving the meeting's note for another one during the
@@ -610,6 +623,7 @@ export function Editor({
     setPicker(null)
     setLinker(null)
     setSummaryError(null)
+    setSummaryRetry(null)
     undoOutdent.current = null
 
     void window.nib.readNote(note.id).then((doc) => {
@@ -2538,8 +2552,10 @@ export function Editor({
 
       if (!result.ok || result.value === undefined) {
         setSummaryError(result.reason ?? 'The summary did not come back.')
+        setSummaryRetry(result.signedOut === true ? { noteId, source, model, conversationKind } : null)
         return
       }
+      setSummaryRetry(null)
 
       const provenance = {
         model: result.model ?? model,
@@ -2592,6 +2608,7 @@ export function Editor({
       setSummaryError(null)
     } catch (error) {
       setSummaryError(error instanceof Error ? error.message : String(error))
+      setSummaryRetry(null)
     } finally {
       setSummarising(false)
     }
@@ -4184,7 +4201,25 @@ export function Editor({
           </p>
         )}
 
-        {summaryError !== null && (
+        {summaryError !== null && summaryRetry !== null && (
+          <SignedOutNotice
+            reason={summaryError}
+            what="the summary"
+            onDismiss={() => {
+              setSummaryError(null)
+              setSummaryRetry(null)
+            }}
+            onSignedIn={() => {
+              const retry = summaryRetry
+              setSummaryError(null)
+              setSummaryRetry(null)
+              if (loadedId.current === retry.noteId) {
+                void summarise(retry.source, retry.model, retry.conversationKind)
+              }
+            }}
+          />
+        )}
+        {summaryError !== null && summaryRetry === null && (
           <p className="summary-error">
             {summaryError}
             <button type="button" onClick={() => setSummaryError(null)}>

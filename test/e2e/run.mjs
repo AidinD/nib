@@ -57,13 +57,26 @@ function scratchNotebook(dir, html = START) {
   }))
 }
 
+function withExtra(env, extra) {
+  for (const [key, value] of Object.entries(extra)) {
+    if (value === undefined) {
+      delete env[key]
+    } else {
+      env[key] = value
+    }
+  }
+  return env
+}
+
 const scripts = readdirSync(here).filter((name) => name.endsWith('.steps.mjs') && name.includes(filter))
 let failed = 0
 for (const name of scripts) {
   const notebook = join(tmpdir(), `nib-e2e-notebook-${process.pid}`)
   // A script may seed the note's body, or write a whole notebook of its own -
   // still into the scratch folder, still before the app starts.
-  const { seed, notebook: write } = await import(pathToFileURL(join(here, name)).href)
+  // And may name environment of its own for the app - a stand-in claude, say.
+  // An undefined value removes the variable.
+  const { seed, notebook: write, env: extra } = await import(pathToFileURL(join(here, name)).href)
   if (typeof write === 'function') {
     rmSync(notebook, { recursive: true, force: true })
     mkdirSync(join(notebook, 'notes'), { recursive: true })
@@ -74,7 +87,7 @@ for (const name of scripts) {
   console.log(`\n=== ${name}`)
   const run = spawnSync(process.execPath, [join(root, 'scripts', 'e2e.mjs'), join(here, name)], {
     cwd: root,
-    env: { ...process.env, NIB_DATA_DIR: notebook },
+    env: withExtra({ ...process.env, NIB_DATA_DIR: notebook }, typeof extra === 'function' ? extra(notebook) : {}),
     encoding: 'utf8'
   })
   const lines = `${run.stdout}${run.stderr}`.split('\n')

@@ -3,6 +3,60 @@
 Newest first.
 Each entry records the decision, what else was considered, and why the choice was made.
 
+## 2026-12-21 - A Sign in button where a summary finds Claude Code signed out (0.25.6)
+
+**The ask.** "jag får detta i nib, vore trevligt om jag kunde få någon slags
+logga in knapp" - the summary's notice said Claude Code was signed out and to
+run `claude auth login` in a terminal, with only Dismiss beside it.
+
+**How `claude auth login` behaves (2.1.291, measured).** It prints "Opening
+browser to sign in…", opens the OAuth page in the default browser, and at the
+same time prints "Paste code here if prompted >" and reads stdin: when the
+browser shows a code instead of calling back, typing it into the terminal is
+the only way to finish. After "Login successful" it waits for Enter.
+`claude auth status` exits 0 when signed in and 1 when not (also in the CLI
+reference). A signed-out `-p` call says "Not logged in · Please run /login", or
+"Failed to authenticate: OAuth session expired…" when the session expired.
+
+**Decided.**
+
+- **The login runs in a visible terminal window**, Claude Code's own, never
+  hidden: hidden, the paste-a-code branch has nowhere to type and hangs. Nib
+  never sees a credential - it learns only what `claude auth status` says.
+- **Success is read from the status, polled every 2 s**, not from the window
+  closing: the window waits for Enter after signing in, and the summary should
+  not. The window closing answers the other question - given up on - and then
+  the notice says "The sign-in window was closed before signing in had
+  finished." with the button still there as "Try again". Ten minutes without
+  either is given up on too.
+- **One owner**: `src/main/sign-in.ts` holds the one sign-in under way, so two
+  notices, or two clicks, share one window and one answer. The launcher and the
+  status check live in keel (`signIn`, `signedIn`, keel 0.1.30) next to the
+  binary resolution, because every app in the suite that asks Claude gets the
+  same message; `ask` now marks that failure `signedOut: true`, so nothing
+  matches on wording outside keel.
+- **Once signed in, the summary runs again by itself**, with the same source,
+  model and kind of conversation - for the note that asked only; moving to
+  another note drops the notice and the retry with it.
+- **`start` then `cmd /c`, not `start` on the binary.** `start` runs a `.cmd`
+  under `cmd /K`, which leaves the window open after the script ends, so with
+  an npm-shim Claude Code (or the test's stand-in) the close was never seen and
+  the notice waited forever. Found by the e2e.
+- The summary is the only place Nib shows the signed-out message: it is the
+  only caller of `ask`.
+
+**Tests.** keel: `sign-in.test.mjs` (faked processes - the window's command
+line, status decides, closed window, timeout, never rejects). Nib:
+`test/e2e/sign-in.steps.mjs` with a stand-in `claude` (`fake-claude.cmd`,
+through `KEEL_CLAUDE_BIN`) that is signed out until its `auth login` runs, in
+the same `start /wait` window: notice and button, a window closed early, two
+asks sharing one window, and the summary in the note after signing in - on the
+dev build and the packaged one. Once by hand against the real claude.exe on the
+packaged build, signed out through a scratch `CLAUDE_CONFIG_DIR`: the button
+opened `claude.exe auth login` in a Windows Terminal window and the OAuth page
+in the browser; the login was closed by PID, never completed, and the notice
+said so.
+
 ## 2026-12-16 - Undo after every delete, and no question before deleting a note (0.25.5)
 
 **The ask.** "behöver en bekräftelseprompt på delete så man inte råkar ta bort

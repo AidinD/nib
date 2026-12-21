@@ -144,6 +144,8 @@ const api = {
   }): Promise<{
     ok: boolean
     reason?: string
+    /** Claude Code is signed out - the banner offers `signInToClaude`. */
+    signedOut?: boolean
     model?: string
     costUsd?: number | null
     value?: {
@@ -161,6 +163,12 @@ const api = {
       theirs?: { verdict: 'good' | 'less good'; point: string; quote: string }[]
     }
   }> => ipcRenderer.invoke('summary:run', request),
+
+  /**
+   * Open Claude Code's own sign-in window and resolve when it is signed in, or
+   * with the reason it is not. Nib never sees the credentials.
+   */
+  signInToClaude: (): Promise<{ ok: boolean; reason?: string }> => ipcRenderer.invoke('claude:sign-in'),
 
   /** Whether transcription can run for a language, and if not, why not. */
   transcribeStatus: (

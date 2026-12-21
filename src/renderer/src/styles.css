@@ -4214,6 +4214,48 @@ body.is-resizing .splitter-grip {
 }
 
 /*
+ * Signed out: the one failure with something to press. Sign in is drawn like
+ * the undo toast's button - the accent outline - because it is the way out,
+ * and Dismiss stays the quiet link it is everywhere else.
+ */
+.signed-out-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.signed-out-said {
+  color: var(--text-dim);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.signed-out-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.summary-error .sign-in-button {
+  padding: 4px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.summary-error .sign-in-button:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.summary-error .sign-in-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/*
  * The cross that removes a transcript.
  *
  * On the summary line, which is the only part of a folded block that is always

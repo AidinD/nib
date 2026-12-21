@@ -495,6 +495,9 @@ Every requirement on the original list is now built. What is left is smaller:
     - **Undo after a delete** (0.25.5): deleting a note asks nothing and offers
       "Deleted <title>" with Undo / Ctrl+Z for eight seconds; a category still
       asks, then offers the same (DECISIONS 2026-12-16).
+    - **Sign in from the summary** (0.25.6): a summary that finds Claude Code signed
+      out offers Sign in, opens its login window and runs again once signed in
+      (DECISIONS 2026-12-21).
 
 Everything else in the first version's scope is done: the three panes, the
 sidebar, the editor, persistence, inline images, sticky windows, drag and drop,

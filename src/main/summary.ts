@@ -567,6 +567,8 @@ export function quotedSpeakers(request: Pick<SummaryRequest, 'speakers' | 'voice
 export interface SummaryResult {
   ok: boolean
   reason?: string
+  /** Claude Code is signed out: the banner offers Sign in - see sign-in.ts. */
+  signedOut?: boolean
   /** Which model actually answered - not necessarily the one that was asked for. */
   model?: string
   value?: {
@@ -1178,7 +1180,7 @@ export async function summarise(request: SummaryRequest): Promise<SummaryResult>
   })
 
   if (!result.ok) {
-    return { ok: false, reason: result.reason }
+    return { ok: false, reason: result.reason, signedOut: result.signedOut === true }
   }
   /*
    * Its own scaffolding off the end, and then the corrections it started.

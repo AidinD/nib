@@ -26,6 +26,7 @@ import { whisperStatus } from 'keel/whisper'
 import { voicesStatus } from './diarize'
 import { transcribeAndLabel } from './transcription'
 import { loadScreenshots, readGlossary, summarise } from './summary'
+import { signInToClaude } from './sign-in'
 import type { SummaryRequest } from './summary'
 import { NoteStorage } from './storage'
 import { installUpdateNow, pendingUpdate, startUpdateChecks } from './updater'
@@ -317,6 +318,8 @@ function registerIpc(): void {
    * asset resolver: the renderer names them by `nib-asset:` URL, and nothing
    * else it could send is turned into a file read.
    */
+  // The Sign in button on a signed-out summary - one window however often asked.
+  ipcMain.handle('claude:sign-in', () => signInToClaude())
   ipcMain.handle('summary:run', (_event, request: SummaryRequest) =>
     summarise({
       ...request,
