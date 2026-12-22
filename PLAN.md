@@ -497,7 +497,10 @@ Every requirement on the original list is now built. What is left is smaller:
       asks, then offers the same (DECISIONS 2026-12-16).
     - **Sign in from the summary** (0.25.6): a summary that finds Claude Code signed
       out offers Sign in, opens its login window and runs again once signed in
-      (DECISIONS 2026-12-21).
+      (DECISIONS 2026-12-21). Open follow-up: a real sign-in completing, and the
+      summary re-running after it, is covered only by the e2e's stand-in `claude`.
+      The real login was launched and closed unfinished; the first time Aidin
+      signs in from the banner is the check.
 
 Everything else in the first version's scope is done: the three panes, the
 sidebar, the editor, persistence, inline images, sticky windows, drag and drop,
