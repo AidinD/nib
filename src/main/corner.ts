@@ -2,7 +2,7 @@ import { ipcMain, screen } from 'electron'
 import { CORNER_HEIGHT, CORNER_MARGIN, CORNER_WIDTH } from '@shared/corner'
 import type { CornerAction, CornerState } from '@shared/corner'
 import { currentRecording, isRecording, recordedSeconds } from './recordings'
-import { cornerBoxWindow, existingCornerWindow, mainWindows, sendToPage } from './windows'
+import { cornerBoxWindow, existingCornerWindow, mainWindows, sendToPage, showCornerBox } from './windows'
 import { listeningNow } from './replay'
 import { inMainWindow } from './quick'
 
@@ -117,7 +117,7 @@ export function refreshCorner(): void {
     const window = existing ?? cornerBoxWindow(CORNER_WIDTH, CORNER_HEIGHT)
     if (!window.isVisible()) {
       place(window)
-      window.showInactive()
+      showCornerBox(window)
     }
     if (ticker === null) {
       ticker = setInterval(push, 1000)

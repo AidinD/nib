@@ -3,6 +3,35 @@
 Newest first.
 Each entry records the decision, what else was considered, and why the choice was made.
 
+## 2026-12-22 - The corner box really is left out of screen captures (0.25.7)
+
+**What was wrong.** The box was said to be out of screen shares since 0.25.1 and
+was not. `setContentProtection(true)` was called once, when the window was made
+and before it was shown. Asked directly, Windows had the box as an ordinary
+window (display affinity 0) the first time it came up, while it stayed up, when
+brought back after ×, and for the next capture. Electron reports nothing either
+way, and "not verified" in the entry of 2026-12-07 was the only sign of it.
+
+**The rule.** On this Electron the protection holds only when asked for after the
+window is shown, and hiding the window drops it.
+
+**Decided.** `showCornerBox` in main/windows.ts is the only thing that puts the box
+on screen: it shows it and then protects it. The call at creation is gone.
+`test/corner-protected.test.mjs` fails if anything else in the main process shows
+a window without focus or sets the protection.
+
+**Rejected.** A second `setContentProtection` beside the existing show: right today,
+and forgotten by the next place that shows the box. Protecting it on the window's
+own `show` event: the same effect with the order hidden in an event.
+
+**Verified.** `test/e2e/corner-share.steps.mjs` reads the affinity from Windows at
+those four moments: 0, 0, 0, 0 before the change and 17 (left out) at all four
+after it.
+
+**Not verified.** A real share in Teams or Zoom. Between the show and the protection
+there is a moment, too short to measure this way, when a capture could take a
+frame with the box in it.
+
 ## 2026-12-21 - A Sign in button where a summary finds Claude Code signed out (0.25.6)
 
 **The ask.** "jag får detta i nib, vore trevligt om jag kunde få någon slags
@@ -362,7 +391,8 @@ to transcribe" for about a minute while it was being transcribed.
 - **It is kept out of screen captures** (`setContentProtection`): Windows leaves
   it out of what Teams, Zoom, a browser or a screenshot sees. It is for the
   person at this screen, and presenting is when it must not be in the picture.
-  Dismissing it is still there for the screen it covers.
+  Dismissing it is still there for the screen it covers. (It was not kept out
+  until 0.25.7 - see the entry of 2026-12-22.)
 - **What happens to audio already taken is said on it**: "Saving… 40%", then
   "Transcribing… 63%", "Transcribed · separating voices…", and "Transcript ready"
   - from the main process, which runs the transcription, so a save from

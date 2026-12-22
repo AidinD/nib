@@ -259,9 +259,9 @@ export function closeQuickWindow(): void {
  * without leaving the call's window. test/e2e/corner-click.steps.mjs clicks it
  * the way Windows does, which the CDP clicks in corner.steps.mjs never could.
  *
- * Kept out of screen captures (`setContentProtection`): it is for the person
- * at this screen, and presenting is exactly when it must not be in the picture.
- * It can be dismissed as well, for the screen it covers.
+ * Kept out of screen captures by `showCornerBox` below, not here: asked for on
+ * a window that has not been shown, it does nothing. It can be dismissed as
+ * well, for the screen it covers.
  */
 let cornerWindow: BrowserWindow | null = null
 
@@ -288,13 +288,28 @@ export function cornerBoxWindow(width: number, height: number): BrowserWindow {
     webPreferences: { ...baseWebPreferences(), spellcheck: false, backgroundThrottling: false }
   })
   window.setAlwaysOnTop(true, 'screen-saver')
-  window.setContentProtection(true)
   window.on('closed', () => {
     cornerWindow = null
   })
   loadRenderer(window, 'corner')
   cornerWindow = window
   return window
+}
+
+/**
+ * Put the corner box on screen, without taking focus and left out of screen
+ * captures. The only way it is shown.
+ *
+ * It is for the person at this screen, and presenting is exactly when it must
+ * not be in the picture. The order is the point: `setContentProtection` before
+ * the show does nothing, and hiding the window drops it, so it is asked for
+ * after every show. Measured from Windows on this window: display affinity 0
+ * (in the picture) each time it came up when it was asked for once at creation,
+ * as 0.25.1 to 0.25.6 did. Electron reports neither.
+ */
+export function showCornerBox(window: BrowserWindow): void {
+  window.showInactive()
+  window.setContentProtection(true)
 }
 
 export function existingCornerWindow(): BrowserWindow | null {

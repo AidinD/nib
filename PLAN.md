@@ -477,7 +477,9 @@ Every requirement on the original list is now built. What is left is smaller:
       recording starts; a real click on its Bookmark button lands (it does take
       the focus from the call - 0.25.2, because an unfocusable box got no clicks
       at all; a click on the card should bring Nib in front); × hides it, and "Show box" on the strip brings it
-      back; it is **not** in a Teams or Zoom screen share while presenting.
+      back; it is **not** in a Teams or Zoom screen share while presenting -
+      from 0.25.7, before that it was (DECISIONS 2026-12-22). Windows confirms it;
+      a real share is still to be looked at.
     - **A bookmark seen to land**: Ctrl+Alt+B from inside a call should light
       the box amber with "Bookmarked" at once - also when the box is hidden.
     - **Transcription progress after a hotkey save**: the box should say

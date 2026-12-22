@@ -20,6 +20,8 @@
   Usage:
     win-click.ps1 click <which> <x> <y>   which = corner | main; x, y in CSS px
     win-click.ps1 front                   is the main window in front?
+    win-click.ps1 protection              what Windows does with the box in a screen capture:
+                                          0 = it is in the picture, 17 = left out
 #>
 param([string]$Action, [string]$Which = 'corner', [double]$X = 0, [double]$Y = 0)
 
@@ -43,6 +45,7 @@ public static class WinClick {
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr h, out uint a);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
   public static List<IntPtr> Windows() { var list = new List<IntPtr>(); EnumWindows((h, l) => { list.Add(h); return true; }, IntPtr.Zero); return list; }
 }
@@ -104,6 +107,13 @@ switch ($Action) {
     # Above it only by being always-on-top is not a failure to come forward: no ordinary window can be there.
     $overTopmost = (([WinClick]::GetWindowLong($top, -20) -band 0x8) -ne 0)
     '{{"ok":true,"iconic":{0},"onTop":{1},"foreground":{2},"over":"{3}","overTopmost":{4}}}' -f $w.Iconic.ToString().ToLower(), ($top -eq $w.Handle).ToString().ToLower(), ($fgPid -eq $w.Pid).ToString().ToLower(), $over, $overTopmost.ToString().ToLower()
+  }
+  'protection' {
+    $w = Find-Window 'corner'
+    if ($null -eq $w) { '{"ok":false,"why":"no such window on screen"}'; exit }
+    $affinity = 0
+    $read = [WinClick]::GetWindowDisplayAffinity($w.Handle, [ref]$affinity)
+    '{{"ok":{0},"affinity":{1}}}' -f $read.ToString().ToLower(), $affinity
   }
   'list' { Get-AppWindows | ForEach-Object { '{0} {1}x{2} vis={3} iconic={4} at {5},{6}' -f $_.Handle, $_.Width, $_.Height, $_.Visible, $_.Iconic, $_.Rect.L, $_.Rect.T } }
   default { '{"ok":false,"why":"unknown action"}' }
